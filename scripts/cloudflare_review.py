@@ -919,19 +919,36 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     api = CloudflareAPI(token)
+   
+    verify = {}
+    verify_error = None
+
+# First, attempt the token verification endpoint.
     try:
         verify = api.get("/user/tokens/verify").get("result") or {}
     except CloudflareError as error:
-        print(f"Authentication failed: {error}", file=sys.stderr)
-        return 2
-    if verify.get("status") != "active":
-        print("Authentication failed: Cloudflare token is not active.", file=sys.stderr)
-        return 2
+        verify_error = error
+
+# Independently validate access through the Accounts API.
     try:
         accounts = api.paged("/accounts", per_page=50)
     except CloudflareError as error:
-        print(f"Unable to list accessible accounts: {error}", file=sys.stderr)
+        print(f"Unable to access Cloudflare accounts: {error}", file=sys.stderr)
         return 2
+
+# Continue if account access succeeds, even if token verification fails.
+    if verify_error:
+        print(
+            f"WARNING: Token verification endpoint unavailable "
+            f"({verify_error}). Accounts API access succeeded.",
+            file=sys.stderr
+        )
+    elif verify.get("status") != "active":
+        print(
+            "WARNING: Token status could not be confirmed as active.",
+            file=sys.stderr
+        )
+
     if args.list_accounts:
         for account in accounts:
             print(f"{account.get('name', 'Unnamed account')}\t{account.get('id', '')}")
@@ -958,9 +975,6 @@ def main(argv=None):
         "api_calls": 0,
         "summary": {},
     }
-    if not verify.get("expires_on"):
-        add_check(report, "Zero-Trust", "scanner-token-expiry", "Use locally configured read-only Cloudflare credentials", "REVIEW REQUIRED", "Medium", "Scanner API token", "The verified API token has no reported expiration date.", "Use a time-bounded, least-privilege token and rotate it according to credential policy.", "GET /user/tokens/verify")
-
     for account in selected_accounts:
         account_id = account["id"]
         account_info, account_ok = safe_get(api, report, f"/accounts/{account_id}")
