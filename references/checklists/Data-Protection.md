@@ -12,6 +12,8 @@ Use when sensitive data moves through Cloudflare, resides in connected SaaS serv
 - [ ] For sensitive browser workflows or higher-risk users, assess RBI controls for copy/paste, upload/download, and printing; apply restrictions to the intended applications and user groups.
 - [ ] Confirm identity and device controls protect access to data in connected SaaS applications, including unmanaged endpoint or clientless access paths where applicable.
 - [ ] Document SaaS applications, repositories, or data flows not visible to Cloudflare controls as review gaps rather than passing them.
+- [ ] Confirm DLP and Gateway log retention, payload-logging scope, and log-access permissions meet privacy and data-minimization requirements.
+- [ ] Review Gateway controls for uploads to generative AI tools and unsanctioned SaaS applications, and document the approved application list.
 
 ## Evidence to collect
 

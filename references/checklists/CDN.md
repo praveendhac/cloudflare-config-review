@@ -16,6 +16,8 @@ Review cache behavior for correctness and data isolation, not only cache-hit per
 - [ ] Verify cache bypass rules cover sensitive paths and methods where appropriate. Cloudflare's default cache behavior does not cache methods other than `GET`, but custom rules and Workers can change behavior.
 - [ ] Confirm operators know how to purge entries created with custom keys. Single-file purge can be affected by cache-key headers/cookies and rule expressions; verify the selected purge method covers all variants.
 - [ ] Use the Rules Simulator and representative requests to verify which rules and cache-key settings apply; do not infer behavior from rule names alone.
+- [ ] If Cache Reserve is enabled, confirm it does not store personalized, authenticated, or tenant-specific responses.
+- [ ] Confirm cache purge (including purge-by-tag and purge-everything) is limited to authorized roles, and that purge-capable API tokens are scoped and rotated.
 
 ## Evidence to collect
 

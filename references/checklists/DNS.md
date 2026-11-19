@@ -13,6 +13,9 @@ Use for zones whose web or API origins are intended to be protected by Cloudflar
 - [ ] Review whether DNSSEC is enabled for established zones. If enabled, verify the registrar's DS record matches Cloudflare's current DNSSEC values and the zone validates successfully.
 - [ ] For an onboarding or registrar migration, verify DNSSEC and DS changes follow the documented migration sequence. A stale DS record can cause validating resolvers to return `SERVFAIL`; do not treat a temporary migration state as a permanent misconfiguration without checking the change window.
 - [ ] Review unexpected, stale, shadowed, or duplicate records and confirm record ownership and purpose with the service owner before classifying them as findings.
+- [ ] Review CAA records for protected hostnames and confirm they permit only the intended certificate authorities.
+- [ ] Review wildcard records (*) and confirm each is intentional, since they can route unintended hostnames to the origin.
+- [ ] Check for dangling CNAME or A records that point to decommissioned services, and remove or reclaim them to prevent subdomain takeover.
 
 ## Evidence to collect
 

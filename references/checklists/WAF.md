@@ -20,6 +20,8 @@ Check feature entitlement and application coverage first. Cloudflare WAF options
 - [ ] If the application accepts uploads, assess malicious-upload scanning where entitled and applicable; this feature may require an Enterprise add-on.
 - [ ] For APIs, assess whether API Shield controls such as discovery, schema validation, JWT/mTLS validation, rate limiting, or sequence protections are appropriate and enabled for known endpoints.
 - [ ] Review Security Analytics and Security Events after deployment or changes; investigate unmitigated traffic, false positives, and rule actions.
+- [ ] Maintain an inventory of every unauthenticated path that returns successful responses on protected hosts, with the business justification and owner for each.
+- [ ] Confirm each custom rule and Skip rule has an owner, a description, and a linked change ticket, and is reviewed at least quarterly.
 
 ## Evidence to collect
 

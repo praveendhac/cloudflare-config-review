@@ -13,6 +13,9 @@ Cloudflare's security architecture emphasizes visibility across protected servic
 - [ ] When investigating a blocked request, use Security Events' service attribution to identify which security feature acted before changing a rule.
 - [ ] Confirm notifications for important security and configuration events reach an owned response path, not only an unattended mailbox.
 - [ ] Record telemetry gaps caused by product plan, feature availability, permissions, or retention limits.
+- [ ] Confirm account and zone audit logs are exported to a retained, access-controlled store and reviewed for changes to WAF rules, DNS records, SSL/TLS mode, and Access policies.
+- [ ] Configure alerts for high-risk configuration changes, including WAF rule disablement, new Skip rules, SSL/TLS mode downgrades, and DNSSEC disablement.
+- [ ] Confirm Security Events and audit-log retention periods meet incident-response requirements, and document any gaps.
 
 ## Evidence to collect
 

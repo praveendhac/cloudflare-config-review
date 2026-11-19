@@ -13,6 +13,9 @@ Review how requests reach the origin, including any direct path that can bypass 
 - [ ] Review DNS and other public sources for origin IP disclosure; rotate exposed origin IPs after onboarding when appropriate.
 - [ ] Review origin 5xx alerts, passive origin monitoring, and active health checks; confirm failures reach the responsible operators.
 - [ ] Evaluate caching, traffic distribution, load balancing, or waiting-room controls where origin load or availability requirements warrant them.
+- [ ] Confirm management and diagnostic endpoints (for example actuator, metrics, debug, admin, and API documentation paths) are not reachable through public hostnames. Block them at the edge or origin rather than relying on obscure paths.
+- [ ] For public health or status endpoints, confirm responses return only minimal status and do not disclose versions, build details, environment names, or internal dependency information.
+- [ ] Confirm test, staging, sandbox, and other non-production hostnames are not publicly reachable unless intentionally exposed. Where exposed, confirm they are gated by Access or an approved allow-list.
 
 ## Evidence to collect
 

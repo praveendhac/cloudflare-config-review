@@ -13,6 +13,8 @@ Distinguish Cloudflare's HTTP application firewall (WAF) from Cloudflare Network
 - [ ] If Network Firewall Managed Rulesets are available, verify the intended ruleset is deployed and the required rules/categories are enabled. Managed rules may be disabled by default; review Cloudflare's recommended Log evaluation before applying enforcement actions.
 - [ ] If Intrusion Detection System (IDS) is enabled, verify the account is entitled, know which documented traffic flows are analyzed, and configure Logpush for detections. Do not interpret IDS coverage as inspection of all traffic paths.
 - [ ] Review network analytics and IDS logs for policy outcomes, detected risks, and telemetry gaps.
+- [ ] Confirm changes to firewall rules, rulesets, and IP lists are logged and approved through a documented change process.
+- [ ] Confirm denied network traffic logs are retained and exported to the SIEM where Network Firewall is in scope.
 
 ## Evidence to collect
 
