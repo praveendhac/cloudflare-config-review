@@ -14,6 +14,8 @@ Review both legs of a proxied connection: client-to-Cloudflare and Cloudflare-to
 - [ ] For sensitive APIs or applications, assess whether mutual TLS is appropriate for client authentication and confirm it is enforced on the intended hostnames/endpoints.
 - [ ] For private networks and applications, verify tunnels or other private connectivity protect the intended traffic path and that unused direct paths are not exposed.
 - [ ] Where traffic inspection is used for DLP or Gateway controls, verify the expected user/device traffic actually traverses Cloudflare and policy actions are applied and logged.
+- [ ] Confirm HSTS is enabled only after HTTPS is verified on all included subdomains, and that max-age and includeSubDomains are reviewed before any preload submission.
+- [ ] Monitor edge and origin certificate expiry with alerts, and review Certificate Transparency logs for unexpected certificate issuance on protected hostnames.
 
 ## Evidence to collect
 

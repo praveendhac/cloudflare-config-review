@@ -14,6 +14,9 @@ Apply only to private applications, networks, and user traffic intended to use C
 - [ ] Review Gateway/Secure Web Gateway policies for intended Internet and private traffic; verify user/device traffic is routed through Cloudflare where policy inspection is required.
 - [ ] For higher-risk users or sensitive SaaS use, assess Remote Browser Isolation policies, including upload/download, copy/paste, or printing restrictions where required.
 - [ ] Review identity, device, and access-policy logs and route relevant alerts to responsible operators.
+- [ ] Review Access session durations and re-authentication requirements for sensitive applications.
+- [ ] Confirm service tokens have owners, expiry dates, and rotation schedules, and are not shared across environments.
+- [ ] Review Access and identity-provider configuration changes through audit logs, including changes to IdP integrations and group mappings.
 
 ## Evidence to collect
 

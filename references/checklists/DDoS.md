@@ -13,6 +13,8 @@ Map controls to the protected asset and attack layer. Cloudflare's architecture 
 - [ ] Assess bot protections and challenge actions for automated abuse, credential stuffing, scraping, or inventory abuse where relevant and entitled.
 - [ ] Confirm Security Analytics/Security Events are reviewed and that relevant DDoS/network alerts and escalation paths are configured.
 - [ ] Check origin health monitoring and failover arrangements against availability requirements; confirm failover behavior is understood and tested safely.
+- [ ] Maintain a documented DDoS response runbook covering enabling Under Attack Mode or custom challenge rules, escalation contacts, and rollback steps. Test it at least annually.
+- [ ] Confirm uncached and origin-facing endpoints have rate limits or origin capacity limits, so cache bypass cannot exhaust origin resources.
 
 ## Evidence to collect
 
