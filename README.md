@@ -26,7 +26,7 @@ The recommended credential file is outside the repository:
 
 The skill also supports an explicitly selected credential file and a `CLOUDFLARE_API_TOKEN` process environment variable. The local file is usually more reliable because environment variables in a separate terminal may not be visible to VS Code. A workspace `.env` is a fallback; it is ignored by this repository, but an external credential file is preferable. Never commit credentials.
 
-## Use the Skill
+## Use the Skills
 
 In Copilot Chat, invoke the skill and specify the exact account scope and report format. Examples:
 
@@ -68,7 +68,7 @@ The skill verifies authentication and account access before reviewing configurat
 - [`references/checklists/Data-Protection.md`](references/checklists/Data-Protection.md): data protection controls.
 - [`references/checklists/Observability.md`](references/checklists/Observability.md): logging, alerts, and monitoring controls.
 
-## Offline Verifier Check
+## Offline Verifier Checks
 
 To run the verifier's offline sanity checks without credentials or network access:
 
