@@ -6,6 +6,7 @@ A VS Code Copilot skill for authorized, read-only reviews of Cloudflare security
 
 - VS Code Copilot with the `cloudflare-config-review` skill available.
 - Python 3.10 or newer for the bundled verifier.
+- test
 - A Cloudflare API token configured locally with the minimum read permissions needed for the products in scope. Missing permissions are reported as coverage gaps, not passes.
 
 ## Configure a Token
