@@ -1,26 +1,58 @@
 # Zero Trust Checklist
 
-Apply only to private applications, networks, and user traffic intended to use Cloudflare One/Zero Trust controls. A product not being enabled is not itself a finding if the use case is out of scope.
+Scope: private applications, networks, and user traffic that use Cloudflare One / Zero Trust controls. If the use case is out of scope, the control is NOT APPLICABLE with the reason recorded.
+
+Each control is a question. Answer it using the Testing criteria, then record the result as PASS, FAIL, REVIEW REQUIRED, NOT VERIFIED, or NOT APPLICABLE as defined in README.md.
 
 ## Checklist
 
-- [ ] Inventory private applications and networks, their authorized users, and every user/device/network on-ramp.
-- [ ] Confirm private applications are covered by Access policies and are not unintentionally reachable through an unprotected public route.
-- [ ] Verify Access policies use the intended identity provider, MFA requirements, and group/role membership for sensitive applications.
-- [ ] Review policy ordering and exceptions for unintended broad access or bypasses.
-- [ ] For higher-risk applications, assess device posture requirements such as managed-device status, OS version, or endpoint risk signals.
-- [ ] For service-to-service access, verify scoped service tokens or mTLS are used where appropriate and credentials are handled securely.
-- [ ] Confirm tunnels, WARP/device-agent, browser proxy, or clientless access routes cover the intended resources and do not create unintended network access.
-- [ ] Review Gateway/Secure Web Gateway policies for intended Internet and private traffic; verify user/device traffic is routed through Cloudflare where policy inspection is required.
-- [ ] For higher-risk users or sensitive SaaS use, assess Remote Browser Isolation policies, including upload/download, copy/paste, or printing restrictions where required.
-- [ ] Review identity, device, and access-policy logs and route relevant alerts to responsible operators.
-- [ ] Review Access session durations and re-authentication requirements for sensitive applications.
-- [ ] Confirm service tokens have owners, expiry dates, and rotation schedules, and are not shared across environments.
-- [ ] Review Access and identity-provider configuration changes through audit logs, including changes to IdP integrations and group mappings.
+- [ ] Is every private application inventoried with its authorized groups?
+  - Severity: High
+  - Testing criteria: PASS: every private application is listed with its authorized groups. FAIL: a private application is not in Access.
+
+- [ ] Does every private application have at least one Access policy?
+  - Severity: Critical
+  - Testing criteria: PASS: each private application has at least one Access policy and no public override. FAIL: an application has no policy, or has an undocumented public override.
+
+- [ ] Do Access policies use the approved IdP and require MFA on sensitive applications?
+  - Severity: High
+  - Testing criteria: PASS: every policy uses the approved identity provider, and sensitive applications require MFA. FAIL: a sensitive application has MFA disabled or no MFA requirement.
+
+- [ ] Is broad access to private applications avoided?
+  - Severity: Critical
+  - Testing criteria: PASS: no Allow policy includes Everyone on a private application, and every public override is approved. FAIL: an Allow policy includes Everyone on a private application, or a public override is undocumented.
+
+- [ ] Do high-risk applications require a device posture check?
+  - Severity: High
+  - Testing criteria: PASS: applications classed as high risk require a device posture check. FAIL: a high-risk application has no device posture requirement.
+
+- [ ] Are service tokens scoped to one application with an expiry date?
+  - Severity: High
+  - Testing criteria: PASS: each service token is limited to one application, has an expiry date, and uses mTLS where required. FAIL: a service token is unscoped or has no expiry.
+
+- [ ] Are tunnels healthy and routes mapped to approved resources?
+  - Severity: Medium
+  - Testing criteria: PASS: every tunnel is healthy and each route maps to an approved resource. FAIL: a tunnel is down or degraded, or a route maps to no approved resource.
+
+- [ ] Do enabled Gateway policies filter internet and DNS traffic without disabling DNSSEC validation?
+  - Severity: High
+  - Testing criteria: PASS: at least one enabled Gateway policy filters internet and DNS traffic, and no rule disables DNSSEC validation. FAIL: no Gateway rules exist, or a rule disables DNSSEC validation.
+
+- [ ] Do RBI policies cover higher-risk groups?
+  - Severity: Medium
+  - Testing criteria: PASS: RBI policies apply to the higher-risk groups, or the item is NOT APPLICABLE. FAIL: a higher-risk group has no RBI policy.
+
+- [ ] Are Access and identity logs exported to the SIEM with alerts routed to an owner?
+  - Severity: High
+  - Testing criteria: PASS: Access and identity logs are exported to the SIEM, and alerts route to a named owner. FAIL: logs are not exported or no alert owner exists.
+
+- [ ] Is two-factor authentication enforced for all account members?
+  - Severity: Critical
+  - Testing criteria: PASS: account-level 2FA enforcement is on, and every accepted member has 2FA enabled. FAIL: enforcement is off, or any accepted member has 2FA disabled.
 
 ## Evidence to collect
 
-Access application inventory, IdP configuration and group mappings, policy order and exceptions, device posture rules, service-token/mTLS configuration, tunnel routes, Gateway policies, RBI settings, and logs.
+Access application inventory, IdP and group mappings, policy order, device posture rules, service token configuration, tunnel routes, Gateway rules, RBI settings, account 2FA settings, and log export configuration.
 
 ## Sources
 

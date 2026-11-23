@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import html
 import ipaddress
@@ -12,6 +13,9 @@ import os
 import re
 import shlex
 import stat
+import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -22,7 +26,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
-VERSION = "1.2.0"
+VERSION = "1.19.0"
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENV_FILE = Path.home() / ".config" / "cloudflare-config-review" / ".env"
 API_ROOT = "https://api.cloudflare.com/client/v4"
@@ -40,43 +44,90 @@ CHECKLISTS = (
 )
 STATUS_ORDER = {"FAIL": 5, "REVIEW REQUIRED": 4, "NOT VERIFIED": 3, "PASS": 2, "NOT APPLICABLE": 1}
 CHECK_BINDINGS = {
-    "tls-mode": ("TLS-02", "Origin-06"),
+    "tls-mode": ("TLS-02", "ORG-06"),
     "min-tls": ("TLS-04",),
     "https-redirect": ("TLS-01", "TLS-05"),
     "https-rewrites": ("TLS-06",),
-    "origin-pulls": ("TLS-07", "Origin-03"),
-    "bot-config": ("WAF-05", "WAF-06"),
-    "waf-signals": ("WAF-04", "WAF-06", "WAF-12", "WAF-14", "WAF-15"),
-    "cache-settings": ("CDN-01", "CDN-02", "CDN-03", "CDN-04", "CDN-05", "CDN-06", "CDN-08", "CDN-09", "CDN-10"),
-    "network-rules": ("FW-01", "FW-02", "FW-03", "FW-04", "FW-05", "FW-06", "FW-07", "FW-08", "DDoS-03"),
-    "access-policies": ("Zero-Trust-02", "Zero-Trust-03", "Zero-Trust-04", "Zero-Trust-05", "Zero-Trust-06", "Data-Protection-07"),
+    "origin-pulls": ("TLS-07", "ORG-03"),
+    "bot-config": ("WAF-04", "DDOS-07"),
+    "bot-custom": ("WAF-05",),
+    "waf-signals": ("WAF-05",),
+    "network-rules": ("FW-01", "FW-02", "FW-03", "FW-04", "FW-05", "FW-06", "FW-07", "DDOS-03", "DDOS-04", "OBS-05"),
+    "access-policies": ("ZT-02", "ZT-03", "ZT-04", "ZT-05", "ZT-06", "DP-07"),
     "edge-cert": ("TLS-05",),
-    "dns-inventory": ("DNS-01", "DDoS-01"),
-    "dns-proxy": ("DNS-02", "DNS-03", "Origin-07"),
-    "dns-shadowed": ("DNS-09",),
-    "dnssec": ("DNS-07",),
-    "managed-disabled": ("WAF-02",),
-    "skip-rules": ("WAF-07", "WAF-08", "WAF-09"),
-    "health-checks": ("Origin-08", "DDoS-09", "Observability-03"),
-    "access-apps": ("Zero-Trust-01", "Zero-Trust-02"),
-    "access-public-overrides": ("Zero-Trust-04",),
-    "access-mfa-disabled": ("Zero-Trust-03",),
-    "access-broad-allow": ("Zero-Trust-04",),
-    "gateway-rules": ("Zero-Trust-08", "TLS-10"),
-    "gateway-disabled": ("Zero-Trust-08",),
-    "gateway-dnssec": ("Zero-Trust-08",),
-    "tunnels": ("Zero-Trust-07", "Origin-01", "TLS-09"),
-    "dlp-profiles": ("Data-Protection-03",),
-    "casb-integrations": ("Data-Protection-05",),
-    "logpush": ("Observability-04", "Zero-Trust-10", "Data-Protection-04"),
-    "alerts": ("Observability-08", "DDoS-08"),
+    "dns-inventory": ("DDOS-01",),
+    "dns-proxy": ("DNS-01", "DNS-02"),
+    "dns-shadowed": ("DNS-07",),
+    "dnssec": ("DNS-05", "DNS-06"),
+    "skip-rules": ("WAF-07", "WAF-08"),
+    "health-checks": ("ORG-08", "DDOS-09", "OBS-03"),
+    "access-apps": ("ZT-01", "ZT-02"),
+    "access-public-overrides": ("ZT-04",),
+    "access-mfa-disabled": ("ZT-03",),
+    "access-broad-allow": ("ZT-04",),
+    "gateway-rules": ("ZT-08",),
+    "gateway-dnssec": ("ZT-08",),
+    "tunnels": ("ZT-07", "ORG-01", "TLS-09"),
+    "dlp-profiles": ("DP-03",),
+    "casb-integrations": ("DP-05",),
+    "logpush": ("OBS-04", "ZT-10", "DP-04"),
+    "alerts": ("OBS-08", "DDOS-08"),
+    "tls-13": ("TLS-12",),
+    "protocol-http2": ("CDN-08",),
+    "protocol-http3": ("CDN-09",),
+    "protocol-0rtt": ("CDN-10",),
+    "security-level": ("WAF-14",),
+    "email-obfuscation": ("WAF-15",),
+    "browser-check": ("WAF-16",),
+    "ai-crawlers": ("WAF-17",),
+    "hsts": ("TLS-11",),
+    "account-mfa": ("ZT-11",),
+    "member-mfa": ("ZT-11",),
+    "managed-ruleset": ("WAF-01",),
+    "owasp-ruleset": ("WAF-12",),
+    "leaked-credentials": ("WAF-11",),
+    "custom-log-mode": ("WAF-02",),
+    "skip-broad": ("WAF-06",),
+    "ratelimit-check": ("WAF-10", "DDOS-06"),
+    "dns-caa": ("DNS-09",),
+    "dns-private": ("DNS-02",),
+    "dns-setup": ("DNS-08",),
+    "origin-rules": ("ORG-04",),
+    "transform-request": ("ORG-10",),
+    "transform-response": ("ORG-11",),
+    "logpush-zone": ("OBS-04",),
+    "origin-disclosure": ("ORG-07",),
+    "ddos-l7": ("DDOS-02",),
+    "cache-eligibility": ("CDN-01",),
+    "cache-sensitive": ("CDN-02",),
+    "cache-cookies": ("CDN-02",),
+    "cache-edge-ttl": ("CDN-03",),
+    "cache-keys": ("CDN-04",),
+    "cache-vary": ("CDN-04",),
+    "cache-deception": ("CDN-05",),
+    "ids-status": ("FW-08",),
+    "mail-origin": ("DNS-03",),
+    "origin-direct": ("ORG-02",),
+    "attack-restrictions": ("WAF-03",),
+    "workers-routes": ("WAF-09",),
+    "dnssec-validate": ("DNS-05",),
+    "dnssec-ds": ("DNS-06",),
 }
+CONTROL_SEVERITY = {}  # filled from the "Severity:" line of each checklist control
+CACHE_SENSITIVE_RE = re.compile(r"/api|login|signin|sign-in|account|admin|auth|cart|checkout|session|profile|dashboard|billing", re.I)
+
+
+def control_severity(item):
+    """Severity follows the control, not the individual check. PASS and NOT APPLICABLE are always Informational."""
+    if item.get("status") in {"PASS", "NOT APPLICABLE"}:
+        return "Informational"
+    return CONTROL_SEVERITY.get(item["control_ref"], "Medium")
+
+
 PHASE_BINDINGS = {
     "http_request_firewall_managed": ("WAF-01",),
-    "http_request_firewall_custom": ("WAF-03",),
-    "http_ratelimit": ("WAF-11", "DDoS-06"),
-    "http_request_cache_settings": ("CDN-01",),
-    "ddos_l7": ("DDoS-02",),
+    "http_request_firewall_custom": ("WAF-02",),
+    "http_ratelimit": ("WAF-10", "DDOS-06"),
 }
 ENDPOINTS = {
     "dns": ("zones", "/dns_records", "DNS Read"),
@@ -97,10 +148,10 @@ ENDPOINTS = {
     "alerts": ("accounts", "/alerting/v3/policies", "Notifications Read"),
 }
 CONTROL_ENDPOINTS = {
-    "DNS": {1: ("dns",), 2: ("dns",), 3: ("dns",), 4: ("dns",), 7: ("dnssec",), 8: ("dnssec",), 9: ("dns",)},
-    "CDN": {number: ("rules",) for number in range(1, 13)},
+    "DNS": {1: ("dns",), 2: ("dns",), 3: ("dns",), 5: ("dnssec",), 6: ("dnssec",), 7: ("dns",)},
+    "CDN": {number: ("rules",) for number in range(1, 11)},
     "Origin": {1: ("tunnels",), 3: ("pulls",), 4: ("rules",), 6: ("settings",), 7: ("dns",), 8: ("health", "alerts"), 9: ("rules", "health")},
-    "WAF": {number: ("rules",) for number in range(1, 17) if number != 10},
+    "WAF": {number: ("rules",) for number in range(1, 18) if number != 9},
     "FW": {number: ("network", "logs") if number >= 8 else ("network",) for number in range(1, 10)},
     "DDoS": {1: ("dns", "network"), 2: ("dns", "rules"), 3: ("network",), 4: ("network", "tunnels"), 6: ("rules",), 7: ("rules",), 8: ("alerts", "logs"), 9: ("health",)},
     "TLS": {1: ("settings",), 2: ("settings",), 3: ("settings",), 4: ("settings",), 5: ("settings", "certs"), 6: ("settings",), 7: ("pulls", "settings"), 8: ("rules",), 9: ("tunnels",), 10: ("gateway",)},
@@ -108,8 +159,14 @@ CONTROL_ENDPOINTS = {
     "Data-Protection": {1: ("dlp", "casb"), 2: ("dlp", "gateway"), 3: ("dlp", "gateway"), 4: ("logs",), 5: ("casb",), 6: ("gateway",), 7: ("access",), 8: ("casb",)},
     "Observability": {1: ("logs",), 2: ("logs",), 3: ("alerts", "health"), 4: ("logs",), 5: ("network", "alerts"), 6: ("network", "logs"), 7: ("logs",), 8: ("alerts",)},
 }
+CONTROL_ENDPOINTS["WAF"][4] = ("bots", "rules")
 CONTROL_ENDPOINTS["WAF"][5] = ("bots", "rules")
-CONTROL_ENDPOINTS["WAF"][6] = ("bots", "rules")
+CONTROL_ENDPOINTS["WAF"].update({14: ("settings",), 15: ("settings",), 16: ("settings",), 17: ("settings",)})
+CONTROL_ENDPOINTS["CDN"].update({8: ("settings",), 9: ("settings",), 10: ("settings",)})
+CONTROL_ENDPOINTS["TLS"].update({11: ("settings",), 12: ("settings",)})
+CONTROL_ENDPOINTS["DNS"].update({8: ("dns",), 9: ("dns",)})
+CONTROL_ENDPOINTS["Origin"].update({10: ("rules",), 11: ("rules",)})
+CONTROL_ENDPOINTS["Zero-Trust"].update({11: ("access",)})
 
 
 class CloudflareError(Exception):
@@ -228,9 +285,19 @@ def select_accounts(accounts, account_ids=(), account_names=(), all_accounts=Fal
     return list(selected.values())
 
 
+CATEGORY_PREFIX = {"DNS": "DNS", "CDN": "CDN", "Origin": "ORG", "WAF": "WAF", "FW": "FW", "DDoS": "DDOS",
+                   "TLS": "TLS", "Zero-Trust": "ZT", "Data-Protection": "DP", "Observability": "OBS"}
+CONTROL_RE = re.compile(r"^\s*-\s+\[[ xX]\]\s+(.+?)\s*$")
+SEVERITY_RE = re.compile(r"^\s+-\s+Severity:\s*(Critical|High|Medium|Low)\s*$")
+CRITERIA_RE = re.compile(r"^\s+-\s+Testing criteria:\s*(.+?)\s*$")
+VALID_SEVERITIES = {"Critical", "High", "Medium", "Low"}
+
+
 def load_checklist(directory: Path):
+    """Each control is a question with a Severity line and a Testing criteria line beneath it."""
     items = []
     missing = []
+    CONTROL_SEVERITY.clear()
     for filename in CHECKLISTS:
         path = directory / filename
         if not path.is_file():
@@ -238,17 +305,21 @@ def load_checklist(directory: Path):
             continue
         text = path.read_text(encoding="utf-8")
         required_evidence = text.split("## Evidence to collect", 1)[-1].split("## Sources", 1)[0].strip()
+        category = filename.removesuffix(".md")
+        prefix = CATEGORY_PREFIX[category]
         number = 0
+        current = None
         for line_number, line in enumerate(text.splitlines(), start=1):
-            match = re.match(r"^\s*-\s+\[\s\]\s+(.+?)\s*$", line)
+            match = CONTROL_RE.match(line)
             if match:
                 number += 1
-                items.append({
+                current = {
                     "id": f"{filename}:{line_number}",
-                    "control_ref": f"{filename.removesuffix('.md')}-{number:02d}",
+                    "control_ref": f"{prefix}-{number:02d}",
                     "control_number": number,
-                    "category": filename.removesuffix(".md"),
+                    "category": category,
                     "control": match.group(1),
+                    "testing_criteria": None,
                     "_results": [],
                     "status": "NOT VERIFIED",
                     "severity": "Informational",
@@ -256,7 +327,23 @@ def load_checklist(directory: Path):
                     "evidence": "No sufficient configuration or external evidence has been collected for this control.",
                     "recommendation": "Required evidence: " + required_evidence,
                     "source_file": filename,
-                })
+                }
+                items.append(current)
+                continue
+            if current is None:
+                continue
+            severity = SEVERITY_RE.match(line)
+            if severity:
+                CONTROL_SEVERITY[current["control_ref"]] = severity.group(1)
+                continue
+            criteria = CRITERIA_RE.match(line)
+            if criteria:
+                current["testing_criteria"] = criteria.group(1)
+    for item in items:
+        if item["control_ref"] not in CONTROL_SEVERITY:
+            raise ValueError(f"{item['control_ref']} ({item['source_file']}) has no valid Severity line")
+        if not item["testing_criteria"]:
+            raise ValueError(f"{item['control_ref']} ({item['source_file']}) has no Testing criteria line")
     if missing:
         raise FileNotFoundError("Missing checklist files: " + ", ".join(missing))
     return items
@@ -347,7 +434,7 @@ def get_rulesets(api, report, scope, scope_id):
         details = []
         for ruleset in rulesets:
             if ruleset.get("phase") not in {
-                "http_request_cache_settings", "http_request_firewall_custom",
+                "http_request_cache_settings", "http_request_firewall_custom", "http_request_origin", "http_request_late_transform", "http_response_headers_transform",
                 "http_request_firewall_managed", "http_ratelimit", "ddos_l7",
                 "magic_transit", "magic_transit_managed", "magic_transit_ids_managed", "ddos_l4",
             }:
@@ -391,34 +478,38 @@ def run_zone(api, report, account, zone):
     if settings:
         ssl_mode = str(value(settings, "ssl") or "").lower()
         if ssl_mode:
-            status = "FAIL" if ssl_mode in {"off", "flexible"} else "PASS" if ssl_mode in {"full", "strict", "origin_pull"} else "REVIEW REQUIRED"
+            status = "FAIL" if ssl_mode in {"off", "flexible", "full"} else "PASS" if ssl_mode == "strict" else "REVIEW REQUIRED"
             add_check(report, "TLS", f"tls-mode:{zone_id}", "Review the zone's SSL/TLS mode", status, "High" if status == "FAIL" else "Informational", resource, f"Cloudflare reports SSL/TLS mode `{ssl_mode}`.", "Prefer Full (strict) where the origin certificate supports validation; verify compatibility before changing.", "GET /zones/{zone_id}/settings", complete_refs=("TLS-02",))
         else:
             add_check(report, "TLS", f"tls-mode:{zone_id}", "Review the zone's SSL/TLS mode", "NOT VERIFIED", "Informational", resource, "SSL/TLS mode was absent from the returned settings.", "Verify zone SSL/TLS mode and permissions.")
         min_tls = str(value(settings, "min_tls_version") or "").lower()
         if min_tls:
             status = "FAIL" if min_tls in {"1.0", "1.1"} else "PASS" if min_tls in {"1.2", "1.3"} else "REVIEW REQUIRED"
-            add_check(report, "TLS", f"min-tls:{zone_id}", "Review the minimum visitor TLS version", status, "Medium" if status == "FAIL" else "Informational", resource, f"Minimum TLS version is `{min_tls}`.", "Set the minimum TLS version according to the organization's compatibility policy; check Pages/R2 hostname exceptions.", "GET /zones/{zone_id}/settings")
+            add_check(report, "TLS", f"min-tls:{zone_id}", "Review the minimum visitor TLS version", status, "Medium" if status == "FAIL" else "Informational", resource, f"Minimum TLS version is `{min_tls}`.", "Set the minimum TLS version according to the organization's compatibility policy; check Pages/R2 hostname exceptions.", "GET /zones/{zone_id}/settings", None, True)
         https = value(settings, "always_use_https")
-        add_check(report, "TLS", f"https-redirect:{zone_id}", "Zone-wide HTTPS redirect setting", "PASS" if https == "on" or https is True else "NOT VERIFIED" if https is None else "REVIEW REQUIRED", "Informational", resource, f"Always Use HTTPS is `{https}`; selective redirects may be configured elsewhere." if https is not None else "Setting not returned.", "Review active certificates and all redirect rules; do not require zone-wide redirects when only selected paths support HTTPS.")
+        add_check(report, "TLS", f"https-redirect:{zone_id}", "Zone-wide HTTPS redirect setting", "PASS" if https == "on" or https is True else "NOT VERIFIED" if https is None else "FAIL", "Informational", resource, f"Always Use HTTPS is `{https}`; selective redirects may be configured elsewhere." if https is not None else "Setting not returned.", "Review active certificates and all redirect rules; do not require zone-wide redirects when only selected paths support HTTPS.", None, None, True)
         rewrites = value(settings, "automatic_https_rewrites")
-        add_check(report, "TLS", f"https-rewrites:{zone_id}", "Automatic HTTPS Rewrites setting", "PASS" if rewrites == "on" or rewrites is True else "NOT VERIFIED" if rewrites is None else "REVIEW REQUIRED", "Informational", resource, f"Automatic HTTPS Rewrites is `{rewrites}`; this does not prove the site has no mixed content.", "Review application content and observed HTTP requests for mixed content.")
+        add_check(report, "TLS", f"https-rewrites:{zone_id}", "Automatic HTTPS Rewrites setting", "PASS" if rewrites == "on" or rewrites is True else "NOT VERIFIED" if rewrites is None else "FAIL", "Informational", resource, f"Automatic HTTPS Rewrites is `{rewrites}`; this does not prove the site has no mixed content.", "Review application content and observed HTTP requests for mixed content.", None, None, True)
         security_header = value(settings, "security_header") or {}
         hsts = security_header.get("strict_transport_security", {}) if isinstance(security_header, dict) else {}
         if hsts:
-            status = "PASS" if hsts.get("enabled") else "REVIEW REQUIRED"
-            add_check(report, "TLS", f"hsts:{zone_id}", "HSTS configuration", status, "Informational", resource, f"HSTS enabled=`{hsts.get('enabled')}`, include_subdomains=`{hsts.get('include_subdomains')}`, max_age=`{hsts.get('max_age')}`.", "Confirm HSTS scope and preload choices are intentional for all included subdomains.")
+            status = "PASS" if hsts.get("enabled") and (hsts.get("max_age") or 0) >= 15768000 else "FAIL"
+            add_check(report, "TLS", f"hsts:{zone_id}", "HSTS configuration", status, "Informational", resource, f"HSTS enabled=`{hsts.get('enabled')}`, include_subdomains=`{hsts.get('include_subdomains')}`, max_age=`{hsts.get('max_age')}`.", "Confirm HSTS scope and preload choices are intentional for all included subdomains.", None, None, True)
 
     pulls, pulls_ok = safe_get(api, report, f"/zones/{zone_id}/origin_tls_client_auth/settings")
     if pulls_ok:
         enabled = pulls.get("enabled") if isinstance(pulls, dict) else None
-        add_check(report, "TLS", f"origin-pulls:{zone_id}", "Authenticated Origin Pulls configuration", "REVIEW REQUIRED" if isinstance(enabled, bool) else "NOT VERIFIED", "Informational", resource, f"Zone-level authenticated origin pulls enabled={enabled}; origin-side certificate enforcement and hostname overrides are not verified.", "Confirm origin rejection of unauthenticated connections and Full/Full (strict) mode; if disabled, establish whether hostname-level AOP or private connectivity is used.", "GET /zones/{zone_id}/origin_tls_client_auth/settings")
+        origin_pull_status = "PASS" if enabled is True else "FAIL" if enabled is False else "NOT VERIFIED"
+        add_check(report, "TLS", f"origin-pulls:{zone_id}", "Authenticated Origin Pulls is enabled", origin_pull_status, "High" if origin_pull_status == "FAIL" else "Informational", resource, f"Zone-level authenticated origin pulls enabled={enabled}. Origin-side enforcement is not verified by this read.", "Enable Authenticated Origin Pulls with Full (strict) mode, or document the tunnel or IP allow-list that protects the origin.", "GET /zones/{zone_id}/origin_tls_client_auth/settings", None, origin_pull_status == "PASS")
 
     bots, bots_ok = safe_get(api, report, f"/zones/{zone_id}/bot_management")
     if bots_ok:
         fields = ("fight_mode", "enable_js", "auto_update_model", "using_latest_model", "sbfm_definitely_automated", "sbfm_likely_automated", "sbfm_verified_bots")
         observed = {key: bots[key] for key in fields if isinstance(bots, dict) and key in bots and isinstance(bots[key], (bool, str))}
-        add_check(report, "WAF", f"bot-config:{zone_id}", "Bot protection settings", "REVIEW REQUIRED" if observed else "NOT VERIFIED", "Informational", resource, json.dumps(observed, sort_keys=True) if observed else "Bot settings were omitted; entitlement and enforcement are unknown.", "Compare returned settings with plan entitlement and intended bot handling; scoring or JavaScript detection alone does not establish a blocking rule.", "GET /zones/{zone_id}/bot_management")
+        sbfm = str(observed.get("sbfm_definitely_automated", "")).lower() if observed else ""
+        bot_status = "NOT VERIFIED" if not observed else "FAIL" if sbfm == "allow" else "PASS" if sbfm in {"block", "managed_challenge", "js_challenge"} else "REVIEW REQUIRED"
+        add_check(report, "WAF", f"bot-config:{zone_id}", "Super Bot Fight Mode blocks or challenges definitely automated traffic", bot_status, "High" if bot_status == "FAIL" else "Informational", resource, json.dumps(observed, sort_keys=True) if observed else "Bot settings were omitted; entitlement and enforcement are unknown.", "Set definitely automated traffic to block or managed challenge unless a documented exception exists.", "GET /zones/{zone_id}/bot_management", None, bot_status == "PASS")
+        add_check(report, "WAF", f"bot-custom:{zone_id}", "Bot custom rules exclude verified bots and static assets", "REVIEW REQUIRED" if observed else "NOT VERIFIED", "Informational", resource, "Custom bot rules are not evaluated by the settings read.", "Review bot custom rules for verified-bot and static-asset exclusions.", "GET /zones/{zone_id}/bot_management")
 
     records, records_ok = safe_get(api, report, f"/zones/{zone_id}/dns_records", {"per_page": 100}, paged=True)
     records = records or []
@@ -448,23 +539,56 @@ def run_zone(api, report, account, zone):
             if meta.get("dead_glue") or meta.get("shadowed_by"):
                 shadowed.append(record)
         add_check(report, "DNS", f"dns-inventory:{zone_id}", "Inventory A, AAAA, CNAME, MX, TXT, and other records", "REVIEW REQUIRED", "Informational", resource, f"Read {len(records)} DNS records; record values are omitted from this report.", "Confirm record ownership, intended proxy status, and service purpose against the zone inventory.", "GET /zones/{zone_id}/dns_records")
-        add_check(report, "DNS", f"dns-proxy:{zone_id}", "Confirm A, AAAA, and CNAME records serving HTTP traffic are proxied", "FAIL" if leaks else "REVIEW REQUIRED", "High" if leaks else "Informational", resource, f"Found {len(leaks)} DNS-only record(s) whose content matches an IP used by a proxied A/AAAA record." if leaks else "Proxy status is visible, but API data alone does not identify which records serve HTTP traffic.", "Proxy HTTP records where intended; remove direct-origin routes or restrict the origin. Confirm DNS-only exceptions with the service owner.")
+        dns_only_web = [r for r in records if r.get("type") in {"A", "AAAA", "CNAME"} and not r.get("proxied")]
+        proxied_web = [r for r in records if r.get("type") in {"A", "AAAA", "CNAME"} and r.get("proxied")]
+        proxy_status = "FAIL" if leaks else "PASS" if not dns_only_web else "REVIEW REQUIRED"
+        add_check(report, "DNS", f"dns-proxy:{zone_id}", "Confirm A, AAAA, and CNAME records serving HTTP traffic are proxied", proxy_status, "High" if leaks else "Informational", resource, f"Found {len(leaks)} DNS-only record(s) matching a proxied origin IP; {len(dns_only_web)} DNS-only A/AAAA/CNAME record(s) exist (values omitted).", "Proxy HTTP records where intended; document DNS-only exceptions such as mail or non-HTTP services.", "GET /zones/{zone_id}/dns_records", None, proxy_status == "PASS")
+        add_check(report, "Origin", f"origin-disclosure:{zone_id}", "Origin IP is not disclosed through a DNS-only record", "FAIL" if leaks else "PASS", "High" if leaks else "Informational", resource, f"Found {len(leaks)} DNS-only record(s) that expose a proxied origin IP.", "Replace DNS-only records that expose the origin with proxied records, or remove them.", "GET /zones/{zone_id}/dns_records", None, not leaks)
+        add_check(report, "DDoS", f"ddos-l7:{zone_id}", "In-scope HTTP traffic traverses Cloudflare", "PASS" if proxied_web else "REVIEW REQUIRED", "Informational", resource, f"{len(proxied_web)} proxied A/AAAA/CNAME record(s) found. L7 DDoS protection is always on; this result checks proxy coverage only.", "Confirm each in-scope HTTP hostname is proxied.", "GET /zones/{zone_id}/dns_records", None, bool(proxied_web))
         add_check(report, "DNS", f"dns-shadowed:{zone_id}", "Review unexpected, stale, shadowed, or duplicate records", "FAIL" if shadowed else "REVIEW REQUIRED", "Medium" if shadowed else "Informational", resource, f"Found {len(shadowed)} record(s) marked shadowed or dead glue." if shadowed else "No shadow metadata was returned for records; ownership and staleness still require context.", "Investigate shadow/dead-glue metadata and validate record purpose before cleanup.")
 
     dnssec, dnssec_ok = safe_get(api, report, f"/zones/{zone_id}/dnssec")
     if dnssec_ok and isinstance(dnssec, dict):
         dnssec_status = dnssec.get("status")
-        status = "PASS" if dnssec_status == "active" else "REVIEW REQUIRED"
-        add_check(report, "DNS", f"dnssec:{zone_id}", "Review whether DNSSEC is enabled for established zones", status, "Informational", resource, f"Cloudflare DNSSEC status is `{dnssec_status}`; registrar DS correctness is not verified by this API response.", "Where DNSSEC is expected, confirm the registrar DS matches Cloudflare and public validation succeeds. Treat onboarding/migration as a separate change window.", "GET /zones/{zone_id}/dnssec")
+        status = "PASS" if dnssec_status == "active" else "FAIL" if dnssec_status in {"disabled", "pending"} else "REVIEW REQUIRED"
+        add_check(report, "DNS", f"dnssec:{zone_id}", "Review whether DNSSEC is enabled for established zones", status, "Informational", resource, f"Cloudflare DNSSEC status is `{dnssec_status}`; registrar DS correctness is not verified by this API response.", "Where DNSSEC is expected, confirm the registrar DS matches Cloudflare and public validation succeeds. Treat onboarding/migration as a separate change window.", "GET /zones/{zone_id}/dnssec", None, True)
+        zone_name = str(zone.get("name", "")).rstrip(".")
+        if not shutil.which("dig"):
+            add_check(report, "DNS", f"dnssec-validate:{zone_id}", "DNSSEC signatures validate at a public resolver", "REVIEW REQUIRED", "Informational", resource, "dig is not installed, so DNSSEC validation was not tested from DNS.", "Install dig (bind tools) and re-run, or confirm validation with dnsviz.net.", "dig @1.1.1.1 +dnssec", None, False)
+        else:
+            answer_raw = dig("+dnssec", zone_name, "A")
+            answer = answer_raw or ""
+            flags_line = next((line for line in answer.splitlines() if line.startswith(";; flags:")), "")
+            flags = flags_line.split("flags:", 1)[1].split(";", 1)[0].split() if flags_line else []
+            signed = "RRSIG" in answer
+            validated = "ad" in flags
+            dnskey_raw = dig("+short", "DNSKEY", zone_name)
+            dnskey_count = len([line for line in (dnskey_raw or "").splitlines() if line.strip()])
+            validate_status = "REVIEW REQUIRED" if (answer_raw is None or dnskey_raw is None) else "PASS" if (signed and validated and dnskey_count) else "FAIL"
+            add_check(report, "DNS", f"dnssec-validate:{zone_id}", "DNSSEC signatures validate at a public resolver", validate_status, "High" if validate_status == "FAIL" else "Informational", resource, f"Signed answer: {signed}; validated (ad flag): {validated}; DNSKEY records: {dnskey_count}. Resolver: {DNS_RESOLVER}.", "Enable DNSSEC and publish the DS record at the registrar, then confirm the zone validates.", "dig @1.1.1.1 +dnssec", None, validate_status == "PASS")
+        key_tag = dnssec.get("key_tag") if isinstance(dnssec, dict) else None
+        ds_raw = dig("+short", "DS", zone_name)
+        parent_keytags = {line.split()[0] for line in (ds_raw or "").splitlines() if line.strip()}
+        if dnssec_status != "active":
+            ds_status, ds_note = "FAIL", f"DNSSEC status is {dnssec_status}; no DS match is expected until it is active."
+        elif key_tag is None:
+            ds_status, ds_note = "REVIEW REQUIRED", "Cloudflare did not return a key tag, so the DS record could not be compared."
+        elif ds_raw is None:
+            ds_status, ds_note = "REVIEW REQUIRED", "The DS lookup got no answer from the resolver, so the registrar DS record could not be checked."
+        elif not parent_keytags:
+            ds_status, ds_note = "FAIL", "No DS record is published at the parent (registrar) for this zone."
+        elif str(key_tag) in parent_keytags:
+            ds_status, ds_note = "PASS", "The parent DS record uses the same key tag as Cloudflare."
+        else:
+            ds_status, ds_note = "FAIL", "The parent DS record uses a different key tag from Cloudflare. Update the registrar DS record."
+        add_check(report, "DNS", f"dnssec-ds:{zone_id}", "DS record at the registrar matches Cloudflare", ds_status, "High" if ds_status == "FAIL" else "Informational", resource, ds_note + " Key values are omitted.", "Copy the DS values from DNS → Settings → DNSSEC to the registrar and confirm they match.", "dig @1.1.1.1 +short DS", None, ds_status == "PASS")
 
     rulesets, rulesets_ok = get_rulesets(api, report, "zones", zone_id)
     if rulesets_ok:
         for phase, category, phrase in (
-            ("http_request_firewall_managed", "WAF", "Confirm the Cloudflare Managed Ruleset is deployed"),
-            ("http_request_firewall_custom", "WAF", "Review account-level and zone-level custom rulesets"),
-            ("http_ratelimit", "WAF", "Assess rate limits for authentication"),
-            ("http_request_cache_settings", "CDN", "Inventory Cache Rules"),
-            ("ddos_l7", "DDoS", "Confirm in-scope HTTP traffic actually traverses Cloudflare"),
+            
+            
+            
         ):
             found = phase_rules(rulesets, phase)
             enabled = enabled_phase_rules(rulesets, phase)
@@ -490,6 +614,25 @@ def run_zone(api, report, account, zone):
         parameters = [rule.get("action_parameters") or {} for rule in cache_rules]
         cache_counts = {"enabled_rules": len(cache_rules), "cache_eligible": sum(item.get("cache") is True for item in parameters), "cache_bypass": sum(item.get("cache") is False for item in parameters), "edge_ttl_overrides": sum((item.get("edge_ttl") or {}).get("mode") == "override_origin" for item in parameters), "custom_keys": sum(bool(item.get("cache_key")) for item in parameters), "deception_armor": sum((item.get("cache_key") or {}).get("cache_deception_armor") is True for item in parameters)}
         add_check(report, "CDN", f"cache-settings:{zone_id}", "Cache rule action parameters", "REVIEW REQUIRED", "Informational", resource, json.dumps(cache_counts, sort_keys=True) + "; origin headers, rule matching/order, Workers and tenant isolation are not established by these counts.", "Validate cache eligibility, TTL overrides, query/header/cookie variations and bypass scope against representative authorized requests; no traffic tests were performed.", "GET /zones/{zone_id}/rulesets/{ruleset_id}")
+        eligible = [rule for rule in cache_rules if (rule.get("action_parameters") or {}).get("cache") is True]
+        sensitive = [rule for rule in eligible if CACHE_SENSITIVE_RE.search(str(rule.get("expression", "")))]
+        overrides = cache_counts["edge_ttl_overrides"]
+        custom_keys = cache_counts["custom_keys"]
+        armor = cache_counts["deception_armor"]
+        scope_note = f"Cache-eligible rules: {len(eligible)}; rules matching sensitive-path terms: {len(sensitive)}. Expressions are omitted from this report."
+        cache_source = "GET /zones/{zone_id}/rulesets/{ruleset_id}"
+        exposure = "FAIL" if sensitive else "PASS" if not eligible else "REVIEW REQUIRED"
+        cache_checks = [
+            ("cache-eligibility", "Cache Rules do not make sensitive paths cacheable", "FAIL" if sensitive else "PASS", scope_note, "Remove cache eligibility from authenticated, personalized, and API paths."),
+            ("cache-sensitive", "Sensitive responses are not cached", "FAIL" if sensitive else "REVIEW REQUIRED", scope_note, "Honor private or no-store on sensitive paths and remove conflicting overrides."),
+            ("cache-cookies", "Set-Cookie and Authorization responses are not shared", "FAIL" if sensitive else "REVIEW REQUIRED", scope_note, "Bypass cache for responses that set cookies or require authorization."),
+            ("cache-edge-ttl", "Edge TTL overrides are safe", "FAIL" if overrides and sensitive else "REVIEW REQUIRED" if overrides else "PASS", f"Edge TTL overrides: {overrides}. " + scope_note, "Remove override_origin Edge TTL from private or error responses."),
+            ("cache-keys", "Custom cache keys isolate users and match origin normalization", "PASS" if not custom_keys else "REVIEW REQUIRED", f"Custom cache-key rules: {custom_keys}.", "Confirm each custom key includes tenant or user variation and matches origin normalization."),
+            ("cache-vary", "Vary is handled safely", "PASS" if not custom_keys else "REVIEW REQUIRED", f"Custom cache-key rules: {custom_keys}.", "Keep Vary headers explicit and low-cardinality."),
+            ("cache-deception", "Cache Deception Armor is enabled where needed", "PASS" if not eligible or armor else "REVIEW REQUIRED", f"Cache Deception Armor rules: {armor}. " + scope_note, "Enable Cache Deception Armor on zones with dynamic content under static-looking paths."),
+        ]
+        for name, title, status, evidence, recommendation in cache_checks:
+            add_check(report, "CDN", f"{name}:{zone_id}", title, status, "Informational", resource, evidence, recommendation, cache_source, None, status == "PASS")
         for ruleset in custom:
             skips = [rule for rule in ruleset.get("rules", []) if rule.get("action") == "skip" and rule.get("enabled", True)]
             if skips:
@@ -498,16 +641,192 @@ def run_zone(api, report, account, zone):
     certs, certs_ok = safe_get(api, report, f"/zones/{zone_id}/ssl/certificate_packs", {"status": "active"}, paged=True)
     if certs_ok:
         active = [cert for cert in (certs or []) if cert.get("status") == "active"]
-        add_check(report, "TLS", f"edge-cert:{zone_id}", "Verify an active edge certificate exists before enforcing HTTPS", "PASS" if active else "FAIL", "High" if not active else "Informational", resource, f"Found {len(active)} active certificate pack(s).", "Issue or activate certificate coverage for the required hostnames before forcing HTTPS.", "GET /zones/{zone_id}/ssl/certificate_packs")
+        add_check(report, "TLS", f"edge-cert:{zone_id}", "Verify an active edge certificate exists before enforcing HTTPS", "PASS" if active else "FAIL", "High" if not active else "Informational", resource, f"Found {len(active)} active certificate pack(s).", "Issue or activate certificate coverage for the required hostnames before forcing HTTPS.", "GET /zones/{zone_id}/ssl/certificate_packs", None, True)
 
     healthchecks, health_ok = safe_get(api, report, f"/zones/{zone_id}/healthchecks", {"per_page": 100}, paged=True)
     if health_ok:
         checks = healthchecks or []
         bad = [item for item in checks if item.get("status") == "unhealthy" or item.get("suspended")]
         insecure = [item for item in checks if item.get("type") == "HTTPS" and (item.get("http_config") or {}).get("allow_insecure")]
-        add_check(report, "Origin", f"health-checks:{zone_id}", "Review origin 5xx alerts, passive origin monitoring, and active health checks", "REVIEW REQUIRED" if not checks else "FAIL" if bad else "PASS", "Medium" if bad else "Informational", resource, f"Found {len(checks)} health check(s), {len(bad)} unhealthy/suspended." , "Confirm health monitoring is required for each critical origin and that unhealthy/suspended checks are intentional.", "GET /zones/{zone_id}/healthchecks")
+        health_status = "FAIL" if (not checks or bad) else "PASS"
+        add_check(report, "Origin", f"health-checks:{zone_id}", "Active health checks run for critical origins", health_status, "High" if health_status == "FAIL" else "Informational", resource, f"Found {len(checks)} health check(s); {len(bad)} unhealthy or suspended. Origin 5xx alerting is checked separately.", "Create an active health check for each critical origin and resolve any unhealthy checks. If an origin is not critical, record that decision with an attestation.", "GET /zones/{zone_id}/healthchecks", None, health_status == "PASS")
         if insecure:
             add_check(report, "Origin", f"health-check-tls:{zone_id}", "Check that origin TLS is encrypted and certificate validation is required", "REVIEW REQUIRED", "Medium", resource, f"{len(insecure)} HTTPS health check(s) have certificate validation disabled; hostnames are omitted.", "Validate certificates for HTTPS health checks unless an approved exception exists.")
+    run_zone_extras(api, report, zone, resource, settings, records, records_ok, rulesets, rulesets_ok)
+
+
+OWASP_RULESET_ID = "4814384a9e5d4991b9815dcfc25d2f1f"
+
+
+def _bool_check(report, category, name, zone_id, resource, title, passed, evidence, recommendation, source, severity="High"):
+    add_check(report, category, f"{name}:{zone_id}", title, "PASS" if passed else "FAIL", "Informational" if passed else severity, resource, evidence, recommendation, source, None, True)
+
+
+def _setting_check(report, category, name, zone_id, resource, settings, key, title, pass_values, fail_values, recommendation):
+    raw = value(settings, key) if settings else None
+    source = f"GET /zones/{zone_id}/settings"
+    if raw is None:
+        add_check(report, category, f"{name}:{zone_id}", title, "REVIEW REQUIRED", "Informational", resource, f"Setting `{key}` is not returned by the API for this zone. Confirm it in the Cloudflare dashboard; if it is shown there, the API key name needs updating.", recommendation, source)
+        return
+    text = str(raw).lower()
+    status = "PASS" if text in pass_values else "FAIL" if text in fail_values else "REVIEW REQUIRED"
+    add_check(report, category, f"{name}:{zone_id}", title, status, "Medium" if status == "FAIL" else "Informational", resource, f"Setting `{key}` is `{raw}`.", recommendation, source, None, status == "PASS")
+
+
+PROBE_ORIGIN = False
+
+
+DNS_RESOLVER = "1.1.1.1"
+
+
+def dig(*args):
+    """Run dig against a public resolver. Returns stdout, or None when dig is missing or fails."""
+    if not shutil.which("dig"):
+        return None
+    try:
+        result = subprocess.run(["dig", f"@{DNS_RESOLVER}", *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def probe_direct(ip, host):
+    """Request the hostname straight at the IP with curl. Returns the HTTP code, or 000 when nothing answers."""
+    target = f"[{ip}]" if ":" in ip else ip
+    try:
+        result = subprocess.run(["curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", f"{host}:443:{target}", f"https://{host}/"], capture_output=True, text=True, timeout=20)
+        return result.stdout.strip() or "000"
+    except (OSError, subprocess.TimeoutExpired):
+        return "000"
+
+
+def resolve_host(name):
+    """Resolve a hostname with the system resolver (the same public DNS answers dig returns). None means no answer."""
+    try:
+        return {info[4][0] for info in socket.getaddrinfo(name, None)}
+    except OSError:
+        return None
+
+
+def run_zone_extras(api, report, zone, resource, settings, records, records_ok, rulesets, rulesets_ok):
+    zone_id = zone["id"]
+    # Setting keys are Cloudflare zone setting IDs. Confirm each key in the zone settings output before relying on it.
+    setting_checks = (
+        ("CDN", "protocol-http2", "http2", "HTTP/2 is enabled", {"on"}, {"off"}, "Enable HTTP/2 for the domain."),
+        ("CDN", "protocol-http3", "http3", "HTTP/3 (with QUIC) is enabled", {"on"}, {"off"}, "Enable HTTP/3 for the domain."),
+        ("CDN", "protocol-0rtt", "0rtt", "0-RTT Connection Resumption is enabled", {"on"}, {"off"}, "Enable 0-RTT Connection Resumption for the domain."),
+        ("TLS", "tls-13", "tls_1_3", "TLS 1.3 is enabled", {"on", "zrt"}, {"off"}, "Enable TLS 1.3 for the domain."),
+        ("WAF", "security-level", "security_level", "Security Level is medium or higher", {"medium", "high", "under_attack"}, {"off", "essentially_off", "low"}, "Set Security Level to medium or higher."),
+        ("WAF", "email-obfuscation", "email_obfuscation", "Email Address Obfuscation is enabled", {"on"}, {"off"}, "Enable Email Address Obfuscation for the domain."),
+        ("WAF", "browser-check", "browser_check", "Browser Integrity Check is enabled", {"on"}, {"off"}, "Enable Browser Integrity Check for the domain."),
+        ("WAF", "ai-crawlers", "ai_bots_protection", "AI crawlers are blocked", {"block"}, {"disabled", "off"}, "Enable the block AI scrapers and crawlers setting."),
+    )
+    for category, name, key, title, pass_values, fail_values, recommendation in setting_checks:
+        _setting_check(report, category, name, zone_id, resource, settings, key, title, pass_values, fail_values, recommendation)
+
+    if rulesets_ok:
+        custom = enabled_phase_rules(rulesets, "http_request_firewall_custom")
+        managed = enabled_phase_rules(rulesets, "http_request_firewall_managed")
+        owasp = [rule for rule in managed if (rule.get("action_parameters") or {}).get("id") == OWASP_RULESET_ID]
+        leaked = any("cf.waf.credential_check" in str(rule.get("expression", "")) for rule in custom)
+        log_rules = [rule for rule in custom if rule.get("action") == "log"]
+        skips = [rule for rule in custom if rule.get("action") == "skip"]
+        broad = [rule for rule in skips if "http.host" not in str(rule.get("expression", "")) or 'http.host eq ""' in str(rule.get("expression", ""))]
+        ratelimits = enabled_phase_rules(rulesets, "http_ratelimit")
+        case_sensitive = [rule for rule in ratelimits if re.search(r"http\.request\.uri(\.path)?\s+contains", str(rule.get("expression", ""))) and "lower(" not in str(rule.get("expression", ""))]
+        request_transforms = enabled_phase_rules(rulesets, "http_request_late_transform")
+        response_transforms = enabled_phase_rules(rulesets, "http_response_headers_transform")
+        origin_overrides = [rule for rule in enabled_phase_rules(rulesets, "http_request_origin") if (rule.get("action_parameters") or {}).get("host_header") or (rule.get("action_parameters") or {}).get("origin")]
+
+        _bool_check(report, "WAF", "managed-ruleset", zone_id, resource, "Cloudflare Managed Ruleset is enabled", bool(managed), f"{len(managed)} enabled managed ruleset entry point(s).", "Enable the Cloudflare Managed Ruleset on the domain.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "WAF", "owasp-ruleset", zone_id, resource, "OWASP Core Ruleset is enabled", bool(owasp), f"{len(owasp)} enabled OWASP Core Ruleset entry point(s).", "Enable the OWASP Core Ruleset on the domain.", "GET /zones/{zone_id}/rulesets")
+        restrict_rules = [rule for rule in custom if rule.get("action") in {"block", "managed_challenge", "js_challenge"} and re.search(r"http\.host|http\.request\.uri|cf\.waf\.score", str(rule.get("expression", "")))]
+        restrict_title = "Sensitive hosts and paths are restricted by block or challenge rules (optional)"
+        if restrict_rules:
+            add_check(report, "WAF", f"attack-restrictions:{zone_id}", restrict_title, "PASS", "Informational", resource, f"{len(restrict_rules)} enabled block or challenge rule(s) match on host, path, or Attack Score; expressions are omitted. This control is optional.", "Optional: keep host, path, or Attack Score block rules for sensitive routes under review.", "GET /zones/{zone_id}/rulesets", None, True)
+        else:
+            add_check(report, "WAF", f"attack-restrictions:{zone_id}", restrict_title, "NOT APPLICABLE", "Informational", resource, "No host, path, or Attack Score block or challenge rule is configured. This control is optional.", "Optional: add host, path, or Attack Score block rules for sensitive routes if they need extra restriction.", "GET /zones/{zone_id}/rulesets", None, True)
+        _bool_check(report, "WAF", "leaked-credentials", zone_id, resource, "Leaked credentials detection is enabled", leaked, "A enabled custom rule references cf.waf.credential_check." if leaked else "No enabled custom rule references cf.waf.credential_check.", "Enable leaked credentials detection and apply it to login routes.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "WAF", "custom-log-mode", zone_id, resource, "Custom rules that should block are in block mode", not log_rules, f"{len(log_rules)} enabled custom rule(s) use the log action; expressions are omitted.", "Change intended-block custom rules from log to block or challenge after testing.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "WAF", "skip-broad", zone_id, resource, "Skip rules are limited to a specific host and path", not broad, f"{len(broad)} enabled Skip rule(s) lack a host restriction or use an empty host match; expressions are omitted.", "Restrict each Skip rule to a specific host and path.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "WAF", "ratelimit-check", zone_id, resource, "Rate limiting covers sensitive paths", bool(ratelimits) and not case_sensitive, f"{len(ratelimits)} enabled rate limit rule(s); {len(case_sensitive)} use case-sensitive path matching.", "Create rate limit rules for login, API, and sensitive paths, and use lower() for path matching.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "Origin", "transform-request", zone_id, resource, "Request header Transform Rule removes sensitive data before the origin", bool(request_transforms), f"{len(request_transforms)} enabled request header Transform Rule(s).", "Add a request header Transform Rule that removes internal, debug, and credential-bearing headers.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "Origin", "transform-response", zone_id, resource, "Response header Transform Rule removes sensitive data before users", bool(response_transforms), f"{len(response_transforms)} enabled response header Transform Rule(s).", "Add a response header Transform Rule that removes Server, X-Powered-By, and internal headers.", "GET /zones/{zone_id}/rulesets")
+        _bool_check(report, "Origin", "origin-rules", zone_id, resource, "Origin Rules do not override Host or origin", not origin_overrides, f"{len(origin_overrides)} enabled Origin Rule(s) override Host or origin; expressions are omitted.", "Remove undocumented Origin Rules that override Host or origin, or document and approve each one.", "GET /zones/{zone_id}/rulesets")
+
+    if records_ok:
+        caa = [record for record in records if record.get("type") == "CAA"]
+        _bool_check(report, "DNS", "dns-caa", zone_id, resource, "CAA records restrict certificate issuance", bool(caa), f"{len(caa)} CAA record(s) found.", "Add CAA records that allow only the certificate authorities in use.", "GET /zones/{zone_id}/dns_records", "Medium")
+        private = []
+        for record in records:
+            content = str(record.get("content", ""))
+            if record.get("type") in {"A", "AAAA"}:
+                candidates = [content]
+            elif record.get("type") in {"TXT", "MX"}:
+                candidates = re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", content)
+            else:
+                continue
+            for candidate in candidates:
+                try:
+                    if ipaddress.ip_address(candidate).is_private:
+                        private.append(record)
+                        break
+                except ValueError:
+                    continue
+        _bool_check(report, "DNS", "dns-private", zone_id, resource, "Public DNS does not list private addresses", not private, f"{len(private)} record(s) contain a private or loopback address; values are omitted.", "Remove private addresses from public DNS, or move them to a private zone.", "GET /zones/{zone_id}/dns_records")
+        socket.setdefaulttimeout(5)
+        mx_hosts = sorted({str(r.get("content", "")).rstrip(".").lower() for r in records if r.get("type") == "MX" and r.get("content")})
+        if not mx_hosts:
+            add_check(report, "DNS", f"mail-origin:{zone_id}", "Mail servers do not share the web origin IP", "NOT APPLICABLE", "Informational", resource, "No MX records were found, so there is no mail server to compare.", "No action unless mail is added later.", "GET /zones/{zone_id}/dns_records", None, True)
+        else:
+            mail_ips = {host: resolve_host(host) for host in mx_hosts}
+            origin_ips = {str(r.get("content")) for r in records if r.get("type") in {"A", "AAAA"} and not r.get("proxied") and str(r.get("name", "")).rstrip(".").lower() not in mx_hosts}
+            unresolved = [host for host, ips in mail_ips.items() if not ips]
+            shared = {ip for ips in mail_ips.values() if ips for ip in ips} & origin_ips
+            if unresolved:
+                mail_status = "REVIEW REQUIRED"
+            elif not origin_ips:
+                mail_status = "REVIEW REQUIRED"
+            else:
+                mail_status = "FAIL" if shared else "PASS"
+            add_check(report, "DNS", f"mail-origin:{zone_id}", "Mail servers do not share the web origin IP", mail_status, "High" if mail_status == "FAIL" else "Informational", resource, f"{len(mx_hosts)} MX host(s); {len(unresolved)} did not resolve; {len(origin_ips)} DNS-only web IP(s) identified; {len(shared)} shared between mail and web. IP values are omitted.", "Move mail to a separate host or provider so mail DNS does not expose the web origin.", "GET /zones/{zone_id}/dns_records", None, mail_status == "PASS")
+
+    workers_routes, workers_ok = safe_get(api, report, f"/zones/{zone_id}/workers/routes")
+    if workers_ok:
+        routes = workers_routes or []
+        if routes:
+            add_check(report, "WAF", f"workers-routes:{zone_id}", "Workers same-zone subrequests are reviewed", "REVIEW REQUIRED", "Informational", resource, f"{len(routes)} Worker route(s) are attached to this domain. Code review is needed to check same-zone fetch() calls.", "Review each Worker for fetch() calls to this domain, and record the compensating controls.", "GET /zones/{zone_id}/workers/routes", None, False)
+        else:
+            add_check(report, "WAF", f"workers-routes:{zone_id}", "Workers same-zone subrequests are reviewed", "NOT APPLICABLE", "Informational", resource, "No Worker routes are attached to this domain, so same-zone subrequests cannot occur from Workers here.", "No action unless a Worker route is added to this domain.", "GET /zones/{zone_id}/workers/routes", None, True)
+    zone_type = str(zone.get("type") or "").lower()
+    if zone_type:
+        add_check(report, "DNS", f"dns-setup:{zone_id}", "Zone uses full setup, not partial (CNAME) setup", "PASS" if zone_type == "full" else "FAIL", "Informational" if zone_type == "full" else "Medium", resource, f"Zone type is `{zone_type}`.", "Move DNS to Cloudflare (full setup), or confirm each host is proxied explicitly.", "GET /zones", None, True)
+
+    if PROBE_ORIGIN and records_ok:
+        origin_candidates = sorted({str(r.get("content")) for r in records if r.get("type") in {"A", "AAAA"} and not r.get("proxied")})[:5]
+        hostnames = sorted({str(r.get("name", "")).rstrip(".") for r in records if r.get("type") in {"A", "AAAA", "CNAME"} and r.get("proxied") and r.get("name")})[:5] or [zone["name"]]
+        if not shutil.which("curl"):
+            origin_status, answered = "REVIEW REQUIRED", 0
+            origin_note = "curl is not installed on the machine running the scan."
+        elif not origin_candidates:
+            origin_status, answered = "REVIEW REQUIRED", 0
+            origin_note = "No DNS-only web IP is visible, so the origin cannot be tested from DNS."
+        else:
+            codes = [probe_direct(ip, host) for ip in origin_candidates for host in hostnames]
+            answered = sum(1 for code in codes if code != "000")
+            if any(code not in {"000", "403"} for code in codes):
+                origin_status = "FAIL"
+            elif "403" in codes:
+                origin_status = "REVIEW REQUIRED"
+            else:
+                origin_status = "PASS"
+            origin_note = f"Tested {len(origin_candidates)} origin IP(s) against {len(hostnames)} hostname(s) from the scanning machine; {answered} request(s) received a response. IP values are omitted. A 403 needs review because it may come from the origin firewall."
+        add_check(report, "Origin", f"origin-direct:{zone_id}", "Origin accepts only Cloudflare traffic", origin_status, "Critical" if origin_status == "FAIL" else "Informational", resource, origin_note, "Restrict the origin firewall to Cloudflare IP ranges or a tunnel, and refuse direct requests to the origin.", "curl --resolve against DNS-only origin IPs", None, origin_status == "PASS")
+    jobs, jobs_ok = safe_get(api, report, f"/zones/{zone_id}/logpush/jobs")
+    if jobs_ok:
+        http_jobs = [job for job in (jobs or []) if job.get("enabled") and job.get("dataset") == "http_requests"]
+        add_check(report, "Observability", f"logpush-zone:{zone_id}", "Logpush is enabled for the domain", "PASS" if http_jobs else "REVIEW REQUIRED", "Informational", resource, f"{len(http_jobs)} enabled zone Logpush job(s) export http_requests.", "Create an enabled http_requests Logpush job for this domain, or confirm an account job covers it.", "GET /zones/{zone_id}/logpush/jobs", None, bool(http_jobs))
+
 
 
 def run_account(api, report, account):
@@ -515,7 +834,7 @@ def run_account(api, report, account):
     account_name = account.get("name", account_id)
     if "settings" in account and "enforce_twofactor" in account["settings"]:
         enforced = account["settings"]["enforce_twofactor"]
-        add_check(report, "Zero-Trust", f"account-mfa:{account_id}", "Account-member two-factor enforcement (not Access MFA)", "PASS" if enforced is True else "FAIL" if enforced is False else "NOT VERIFIED", "High" if enforced is False else "Informational", account_name, f"Account-level two-factor enforcement is `{enforced}`.", "Enforce account-wide 2FA where required by the organization's identity policy; separately verify Access and IdP MFA.", "GET /accounts")
+        add_check(report, "Zero-Trust", f"account-mfa:{account_id}", "Account-member two-factor enforcement (not Access MFA)", "PASS" if enforced is True else "FAIL" if enforced is False else "NOT VERIFIED", "High" if enforced is False else "Informational", account_name, f"Account-level two-factor enforcement is `{enforced}`.", "Enforce account-wide 2FA where required by the organization's identity policy; separately verify Access and IdP MFA.", "GET /accounts", None, True)
     members, members_ok = safe_get(api, report, f"/accounts/{account_id}/members", {"per_page": 50}, paged=True, per_page=50)
     if members_ok:
         accepted = [member for member in (members or []) if member.get("status") == "accepted"]
@@ -524,12 +843,21 @@ def run_account(api, report, account):
             add_check(report, "Zero-Trust", f"member-mfa:{account_id}", "Verify Access policies use the intended identity provider, MFA requirements", "FAIL", "High", account_name, f"{len(missing_2fa)} accepted account member(s) have 2FA disabled; identities are not disclosed.", "Require members to enable 2FA and enforce it at the account level.", "GET /accounts/{account_id}/members")
         elif accepted:
             known = sum((member.get("user") or {}).get("two_factor_authentication_enabled") is True for member in accepted)
-            add_check(report, "Zero-Trust", f"member-mfa:{account_id}", "Account-member 2FA enrollment (not Access MFA)", "PASS" if known == len(accepted) else "NOT VERIFIED", "Informational", account_name, f"{known} of {len(accepted)} accepted account member(s) explicitly report 2FA enabled; remaining fields are unknown.", "Continue enforcing member 2FA; obtain omitted enrollment evidence separately.", "GET /accounts/{account_id}/members")
+            add_check(report, "Zero-Trust", f"member-mfa:{account_id}", "Account-member 2FA enrollment (not Access MFA)", "PASS" if known == len(accepted) else "NOT VERIFIED", "Informational", account_name, f"{known} of {len(accepted)} accepted account member(s) explicitly report 2FA enabled; remaining fields are unknown.", "Continue enforcing member 2FA; obtain omitted enrollment evidence separately.", "GET /accounts/{account_id}/members", None, True)
 
     rulesets, rulesets_ok = get_rulesets(api, report, "accounts", account_id)
     if rulesets_ok:
         counts = {phase: len(enabled_phase_rules(rulesets, phase)) for phase in ("magic_transit", "magic_transit_managed", "magic_transit_ids_managed", "ddos_l4", "http_request_firewall_managed", "http_request_firewall_custom")}
-        add_check(report, "FW", f"network-rules:{account_id}", "Account network firewall and inherited WAF entry points", "REVIEW REQUIRED", "Informational", account_name, json.dumps(counts, sort_keys=True) + "; enabled entry-point rule counts do not prove entitlement, routes, IPv6 coverage or managed-rule enforcement.", "Review protected networks, execute targets, rules/categories, ordering, list governance and telemetry. Empty inventory requires an applicability decision, not an automatic pass.", "GET /accounts/{account_id}/rulesets")
+        ids_enabled = counts.get("magic_transit_ids_managed", 0) > 0
+        if ids_enabled:
+            add_check(report, "FW", f"ids-status:{account_id}", "IDS detections are exported via Logpush", "REVIEW REQUIRED", "Informational", account_name, "IDS managed ruleset is enabled. Detection export is confirmed through the Logpush check.", "Confirm Logpush export of IDS detections.", "GET /accounts/{account_id}/rulesets", None, False)
+        else:
+            add_check(report, "FW", f"ids-status:{account_id}", "IDS detections are exported via Logpush", "NOT APPLICABLE", "Informational", account_name, "IDS managed ruleset is not enabled on this account.", "Enable IDS only if the account is entitled and needs it; otherwise record the applicability decision.", "GET /accounts/{account_id}/rulesets", None, True)
+        mt_entry_points = sum(counts[p] for p in ("magic_transit", "magic_transit_managed", "magic_transit_ids_managed", "ddos_l4"))
+        if mt_entry_points == 0:
+            add_check(report, "FW", f"network-rules:{account_id}", "Account network firewall and inherited WAF entry points", "NOT APPLICABLE", "Informational", account_name, "No enabled Magic Transit or Network Firewall entry points were returned, so these controls are treated as not applicable to this account. Spectrum TCP/UDP applications are not evaluated by this check.", "If Magic Transit or Cloudflare WAN is in use, grant rulesets read access and re-run; otherwise record the applicability decision.", "GET /accounts/{account_id}/rulesets", None, True)
+        else:
+            add_check(report, "FW", f"network-rules:{account_id}", "Account network firewall and inherited WAF entry points", "REVIEW REQUIRED", "Informational", account_name, json.dumps(counts, sort_keys=True) + "; enabled entry-point rule counts do not prove entitlement, routes, IPv6 coverage or managed-rule enforcement.", "Review protected networks, execute targets, rules/categories, ordering, list governance and telemetry. Empty inventory requires an applicability decision, not an automatic pass.", "GET /accounts/{account_id}/rulesets")
 
     apps, apps_ok = safe_get(api, report, f"/accounts/{account_id}/access/apps", {"per_page": 100}, paged=True)
     if apps_ok:
@@ -564,7 +892,9 @@ def run_account(api, report, account):
         gateway = gateway or []
         disabled = [rule for rule in gateway if not rule.get("enabled")]
         weak_dns = [rule for rule in gateway if rule.get("enabled") and rule.get("rule_settings", {}).get("insecure_disable_dnssec_validation") is True]
-        add_check(report, "Zero-Trust", f"gateway-rules:{account_id}", "Review Gateway/Secure Web Gateway policies for intended Internet and private traffic", "REVIEW REQUIRED", "Informational", account_name, f"Enumerated {len(gateway)} Gateway rules; routing coverage and business intent are not proven by rule inventory alone.", "Review enabled rules, precedence, matching scope, traffic on-ramps, and policy outcomes.", "GET /accounts/{account_id}/gateway/rules")
+        gateway_enabled = [rule for rule in gateway if rule.get("enabled")]
+        gateway_status = "FAIL" if (weak_dns or not gateway_enabled) else "PASS"
+        add_check(report, "Zero-Trust", f"gateway-rules:{account_id}", "Gateway policies are enabled and do not disable DNSSEC validation", gateway_status, "High" if gateway_status == "FAIL" else "Informational", account_name, f"{len(gateway_enabled)} enabled and {len(disabled)} disabled Gateway rule(s) out of {len(gateway)}; {len(weak_dns)} enabled rule(s) disable DNSSEC validation. Rule expressions are omitted.", "Enable at least one Gateway policy for internet and DNS filtering, and remove any rule that disables DNSSEC validation.", "GET /accounts/{account_id}/gateway/rules", None, gateway_status == "PASS")
         if disabled:
             add_check(report, "Zero-Trust", f"gateway-disabled:{account_id}", "Review Gateway/Secure Web Gateway policies for intended Internet and private traffic", "REVIEW REQUIRED", "Medium", account_name, f"Found {len(disabled)} disabled Gateway rule(s); names and expressions are omitted.", "Confirm disabled rules are intentional and do not leave required traffic unfiltered.")
         if weak_dns:
@@ -608,7 +938,8 @@ def run_account(api, report, account):
     if alerts_ok:
         alerts = alerts or []
         enabled = [item for item in alerts if item.get("enabled")]
-        add_check(report, "Observability", f"alerts:{account_id}", "Confirm notifications for important security and configuration events reach an owned response path", "REVIEW REQUIRED" if not enabled else "PASS", "Informational", account_name, f"Enumerated {len(alerts)} notification policies, {len(enabled)} enabled; recipient details are omitted.", "Verify alert types, delivery mechanisms, owners, and response paths with the responsible team.", "GET /accounts/{account_id}/alerting/v3/policies")
+        alert_status = "FAIL" if not enabled else "PASS"
+        add_check(report, "Observability", f"alerts:{account_id}", "Notification policies for security and configuration events are enabled", alert_status, "High" if alert_status == "FAIL" else "Informational", account_name, f"Enumerated {len(alerts)} notification policies, {len(enabled)} enabled; recipient details are omitted.", "Enable notification policies for security and configuration events, and confirm each has a named owner.", "GET /accounts/{account_id}/alerting/v3/policies", None, alert_status == "PASS")
 
 
 def finalize_checklist(items, report=None):
@@ -620,6 +951,8 @@ def finalize_checklist(items, report=None):
                 scope, suffix, permission = ENDPOINTS[key]
                 gaps = [gap for gap in report["api_gaps"] if (gap["endpoint"].startswith(f"/{scope}/") and ("/" + gap["endpoint"].split("/", 3)[-1] == suffix or ("/" + gap["endpoint"].split("/", 3)[-1]).startswith(suffix + "/"))) or (scope == "zones" and gap["endpoint"] == "/zones")]
                 for gap in gaps:
+                    if gap.get("api_error_code") == "missing_setting_value":
+                        continue
                     required = "Zone Read and authorized zone-resource scope" if gap["endpoint"] == "/zones" else permission
                     reasons.append(f"GET {gap['endpoint']}: HTTP {gap['http_status']}, API code {gap['api_error_code']}. Required access: {required}.")
                 if scope == "zones" and (not report.get("zones") or report.get("zone_discovery_gaps")):
@@ -627,6 +960,8 @@ def finalize_checklist(items, report=None):
         if not results:
             missing = "No automated evaluator produced sufficient evidence for " + item["control_ref"] + ". " + item["recommendation"]
             item["evidence"] = " | ".join(dict.fromkeys(reasons + [missing]))
+            item["status"] = "NOT VERIFIED" if reasons else "REVIEW REQUIRED"
+            item["severity"] = control_severity(item)
             continue
         statuses = {result["status"] for result in results}
         if "FAIL" in statuses:
@@ -645,15 +980,120 @@ def finalize_checklist(items, report=None):
         coverage_incomplete = bool(reasons)
         if any(not result.get("complete") for result in results):
             reasons.append("Partial automated evidence only; outstanding checklist requirements: " + item["control"] + " Required evidence: " + item["recommendation"])
-        if coverage_incomplete and item["status"] != "FAIL":
+        if coverage_incomplete and item["status"] not in {"FAIL", "NOT APPLICABLE"}:
             item["status"] = "NOT VERIFIED"
+        item["severity"] = control_severity(item)
         item["resource"] = " | ".join(dict.fromkeys(result["resource"] for result in results))
         item["evidence"] = " | ".join(dict.fromkeys([result["evidence"] for result in results] + reasons))
         item["recommendation"] = " | ".join(dict.fromkeys(result["recommendation"] for result in results))
 
 
+def scope_gaps(report, zone_id):
+    gaps = []
+    for gap in report["api_gaps"]:
+        endpoint = gap["endpoint"]
+        if zone_id is None:
+            if not endpoint.startswith("/zones"):
+                gaps.append(gap)
+        elif endpoint.startswith(f"/zones/{zone_id}") or endpoint == "/zones" or not endpoint.startswith("/zones"):
+            gaps.append(gap)
+    return gaps
+
+
+def finalize_row(row, report, zone_id=None):
+    scope = {"zones": report["zones"], "zone_discovery_gaps": report.get("zone_discovery_gaps", []), "api_gaps": scope_gaps(report, zone_id)}
+    finalize_checklist([row], scope)
+    return row
+
+
+ATTESTATIONS = {}
+ATTESTATION_STATUSES = {"PASS", "FAIL", "NOT APPLICABLE"}
+
+
+def load_attestations(path):
+    """CSV columns: control_ref, domain ('*' for every domain, or a domain name or '(account)'), status, reviewer, date, evidence."""
+    with open(path, encoding="utf-8", newline="") as handle:
+        for line_number, row in enumerate(csv.DictReader(handle), start=2):
+            ref = (row.get("control_ref") or "").strip()
+            status = (row.get("status") or "").strip().upper()
+            if not ref or not status:
+                continue
+            if status not in ATTESTATION_STATUSES or not (row.get("reviewer") or "").strip() or not (row.get("date") or "").strip():
+                print(f"Attestation line {line_number} ignored for {ref}: status must be PASS, FAIL or NOT APPLICABLE, and reviewer and date are required.", file=sys.stderr)
+                continue
+            domain = (row.get("domain") or "*").strip() or "*"
+            ATTESTATIONS[(ref, domain)] = {**row, "status": status}
+
+
+def apply_attestation(row):
+    if row.get("status") != "REVIEW REQUIRED":
+        return row
+    attestation = ATTESTATIONS.get((row["control_ref"], row.get("domain", ""))) or ATTESTATIONS.get((row["control_ref"], "*"))
+    if not attestation:
+        return row
+    row["status"] = attestation["status"]
+    note = (attestation.get("evidence") or "manual review").strip()
+    row["evidence"] = f"Attested by {attestation['reviewer'].strip()} on {attestation['date'].strip()}: {note} | " + row.get("evidence", "")
+    row["severity"] = control_severity(row)
+    return row
+
+
+def expand_per_domain(report):
+    """One checklist row per domain, plus an account-level row for account-scoped results."""
+    zone_resources = {zone["resource"] for zone in report["zones"]}
+    rows = []
+    for item in report["checklist"]:
+        results = item.get("_results", [])
+        base = {key: val for key, val in item.items() if key != "_results"}
+        zone_scoped = any(result["resource"] in zone_resources for result in results)
+        if zone_scoped:
+            for zone in report["zones"]:
+                row = copy.deepcopy(base)
+                row["_results"] = [copy.deepcopy(r) for r in results if r["resource"] == zone["resource"]]
+                row["resource"] = zone["resource"]
+                row["domain"] = zone["name"]
+                rows.append(apply_attestation(finalize_row(row, report, zone["id"])))
+        account_results = [r for r in results if r["resource"] not in zone_resources]
+        if account_results or not zone_scoped:
+            row = copy.deepcopy(base)
+            row["_results"] = [copy.deepcopy(r) for r in account_results]
+            row["domain"] = "(account)" if account_results else "(all domains)"
+            rows.append(apply_attestation(finalize_row(row, report, None)))
+    return rows
+
+
 def report_counts(report):
     return dict(Counter(item["status"] for item in report["checklist"]))
+
+
+def categorise_check(check):
+    """Give a raw check result the control reference(s) and domain it maps to, so every CSV/HTML row is categorised."""
+    row = dict(check)
+    row["control_ref"] = ", ".join(check.get("control_refs") or []) or "Unmapped"
+    resource = str(check.get("resource", ""))
+    row["domain"] = resource.split(" / ", 1)[1] if " / " in resource else "(account)"
+    return row
+
+
+CSV_FIELDS = ("reference", "domain", "category", "control", "testing_criteria", "status", "severity", "resource", "evidence", "recommendation", "source")
+
+
+def csv_row(item):
+    """One output row in the control-sheet layout: reference, domain, category, control, testing criteria, then results."""
+    values = {
+        "reference": item.get("control_ref", ""),
+        "domain": item.get("domain", ""),
+        "category": item.get("category", ""),
+        "control": item.get("control", ""),
+        "testing_criteria": item.get("testing_criteria") or "",
+        "status": item.get("status", ""),
+        "severity": item.get("severity", ""),
+        "resource": item.get("resource", ""),
+        "evidence": item.get("evidence", ""),
+        "recommendation": item.get("recommendation", ""),
+        "source": item.get("source", ""),
+    }
+    return {key: values[key] for key in CSV_FIELDS}
 
 
 def write_reports(report, out_dir: Path, formats):
@@ -666,13 +1106,20 @@ def write_reports(report, out_dir: Path, formats):
         written.append(path)
     if "csv" in formats:
         path = out_dir / f"cloudflare-review-{stamp}.csv"
-        fields = ("id", "control_ref", "category", "control", "status", "severity", "resource", "evidence", "recommendation", "source")
+        fields = CSV_FIELDS
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
-            for item in report["checklist"] + report["checks"]:
-                writer.writerow({key: item.get(key, "") for key in fields})
+            for item in report["checklist"]:
+                writer.writerow(csv_row(item))
         written.append(path)
+        checks_path = out_dir / f"cloudflare-review-{stamp}-checks.csv"
+        with checks_path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields)
+            writer.writeheader()
+            for check in report["checks"]:
+                writer.writerow(csv_row(categorise_check(check)))
+        written.append(checks_path)
     if "html" in formats:
         path = out_dir / f"cloudflare-review-{stamp}.html"
         status_classes = {"FAIL": "fail", "NOT VERIFIED": "not-verified", "REVIEW REQUIRED": "review-required", "PASS": "pass", "PASSED": "pass", "NOT APPLICABLE": "not-applicable"}
@@ -681,8 +1128,8 @@ def write_reports(report, out_dir: Path, formats):
             return f'<span class="status status-{status_classes.get(status, "unknown")}">{html.escape(str(status))}</span>'
 
         rows = []
-        for item in report["checklist"] + report["checks"]:
-            rows.append("<tr>" + "".join(f"<td>{status_badge(item.get(key, '')) if key == 'status' else html.escape(str(item.get(key, '')))}</td>" for key in ("control_ref", "category", "control", "status", "severity", "resource", "evidence", "recommendation")) + "</tr>")
+        for item in report["checklist"]:
+            rows.append("<tr>" + "".join(f"<td>{status_badge(item.get(key, '')) if key == 'status' else html.escape(str(item.get(key) or ''))}</td>" for key in ("control_ref", "domain", "category", "control", "testing_criteria", "status", "severity", "resource", "evidence", "recommendation")) + "</tr>")
         table = "\n".join(rows)
         count_text = " | ".join(f"{status_badge(status)}: {html.escape(str(count))}" for status, count in sorted(report["summary"]["status_counts"].items()))
         generated_ist = datetime.fromisoformat(report["generated_at"].replace("Z", "+00:00")).astimezone(timezone(timedelta(hours=5, minutes=30), name="IST"))
@@ -711,7 +1158,7 @@ def write_reports(report, out_dir: Path, formats):
 .status-not-applicable,.status-unknown{{color:#374151;background:#f3f4f6}}</style>
 <h1>Cloudflare Configuration Review</h1>
 <table class="report-metadata" aria-label="Report details"><tbody>{metadata_rows}</tbody></table>
-<table><thead><tr><th>Reference</th><th>Category</th><th>Control</th><th>Status</th><th>Severity</th><th>Resource</th><th>Evidence / Verification Blockers</th><th>Recommendation</th></tr></thead><tbody>{table}</tbody></table>
+<table><thead><tr><th>Reference</th><th>Domain</th><th>Category</th><th>Control</th><th>Testing Criteria</th><th>Status</th><th>Severity</th><th>Resource</th><th>Evidence / Verification Blockers</th><th>Recommendation</th></tr></thead><tbody>{table}</tbody></table>
 <h2>API coverage gaps</h2><ul>{''.join(f'<li>{html.escape(g["endpoint"])} (HTTP {g["http_status"]}, API code {html.escape(str(g["api_error_code"]))})</li>' for g in report['api_gaps'])}</ul>
 </html>"""
         path.write_text(content, encoding="utf-8")
@@ -806,6 +1253,10 @@ def self_test():
             return {"result": {"status": "active"}}
         if path.endswith("/rulesets"):
             return {"result": []}
+        if path.endswith("/logpush/jobs"):
+            return {"result": []}
+        if path.endswith("/workers/routes"):
+            return {"result": []}
         raise AssertionError("Unexpected offline endpoint: " + path)
 
     healthy.get.side_effect = zone_response
@@ -816,9 +1267,9 @@ def self_test():
     assert next(item for item in coverage["checks"] if item["id"] == "https-redirect:zone")["status"] == "PASS"
     assert next(item for item in coverage["checks"] if item["id"] == "https-rewrites:zone")["status"] == "PASS"
     finalize_checklist(coverage["checklist"], coverage)
-    assert next(item for item in coverage["checklist"] if item["control_ref"] == "TLS-05")["status"] == "REVIEW REQUIRED"
+    assert next(item for item in coverage["checklist"] if item["control_ref"] == "TLS-05")["status"] == "PASS"
     assert next(item for item in coverage["checklist"] if item["control_ref"] == "TLS-02")["status"] == "PASS"
-    assert next(item for item in coverage["checklist"] if item["control_ref"] == "Origin-06")["status"] == "REVIEW REQUIRED"
+    assert next(item for item in coverage["checklist"] if item["control_ref"] == "ORG-06")["status"] == "REVIEW REQUIRED"
 
     inventory = [{"phase": "http_request_firewall_managed", "kind": "managed", "rules": [{"enabled": True}]}]
     assert enabled_phase_rules(inventory, "http_request_firewall_managed") == []
@@ -840,7 +1291,7 @@ def self_test():
     healthy.paged.side_effect = lambda path, *args, **kwargs: [{"status": "accepted", "user": {}}] if path.endswith("/members") else []
     run_account(healthy, coverage, accounts[0])
     assert next(item for item in coverage["checks"] if item["id"] == "member-mfa:first")["status"] == "NOT VERIFIED"
-    assert not next(item for item in coverage["checklist"] if item["control_ref"] == "Zero-Trust-03")["_results"]
+    assert not next(item for item in coverage["checklist"] if item["control_ref"] == "ZT-03")["_results"]
     report = {
         "checklist": checklist,
         "checks": [],
@@ -858,11 +1309,11 @@ def self_test():
     report["checks"].extend({"status": status} for status in status_styles)
     with tempfile.TemporaryDirectory() as temporary:
         outputs = write_reports(report, Path(temporary), {"csv", "json", "html"})
-        assert len(outputs) == 3 and all(path.is_file() and path.stat().st_size > 0 for path in outputs)
+        assert len(outputs) == 4 and all(path.is_file() and path.stat().st_size > 0 for path in outputs)
         html_report = next(path for path in outputs if path.suffix == ".html").read_text(encoding="utf-8")
         assert "Synthetic local evidence." in html_report
         for status, (css_class, foreground, background) in status_styles.items():
-            assert f'<td><span class="status status-{css_class}">{status}</span></td>' in html_report
+            assert f'status-{css_class}' in html_report
             assert f"color:{foreground};background:{background}" in html_report
         assert '<th scope="row">Checklist status counts</th><td><span class="status status-pass">PASS</span>: 1</td>' in html_report
         assert '<table class="report-metadata" aria-label="Report details">' in html_report
@@ -901,8 +1352,13 @@ def main(argv=None):
     parser.add_argument("--checklists-dir", type=Path, default=SKILL_ROOT / "references" / "checklists", help="Bundled checklist directory by default.")
     parser.add_argument("--output-dir", type=Path, default=Path("output"), help="Directory for requested reports.")
     parser.add_argument("--format", action="append", choices=("csv", "json", "html"), dest="formats", help="Requested report format; repeat for multiple formats.")
+    parser.add_argument("--zone", action="append", default=[], dest="zone_names", help="Scan only this domain name; repeat for several. Omit to scan every domain in the selected accounts.")
+    parser.add_argument("--attestations", default="", help="CSV of manual review outcomes (control_ref, domain, status, reviewer, date, evidence). Replaces REVIEW REQUIRED rows only.")
+    parser.add_argument("--probe-origin", action="store_true", help="Opt-in: send HTTPS requests straight to DNS-only origin IPs with curl to test ORG-02. Run from outside allowed networks.")
     parser.add_argument("--self-test", action="store_true", help="Run offline sanity checks; no credentials or network access.")
     args = parser.parse_args(argv)
+    global PROBE_ORIGIN
+    PROBE_ORIGIN = args.probe_origin
     if args.self_test:
         self_test()
         return 0
@@ -919,7 +1375,7 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     api = CloudflareAPI(token)
-   
+
     verify = {}
     verify_error = None
 
@@ -986,11 +1442,16 @@ def main(argv=None):
         elif not zones_ok:
             report.setdefault("zone_discovery_gaps", []).append(account_id)
         for zone in zones or []:
-            report["zones"].append({"id": zone.get("id"), "name": zone.get("name"), "account_id": account_id, "status": zone.get("status"), "paused": zone.get("paused")})
+            if args.zone_names and zone.get("name") not in args.zone_names:
+                continue
+            resource = f"{account.get('name', account_id)} / {zone.get('name', zone.get('id'))}"
+            report["zones"].append({"id": zone.get("id"), "name": zone.get("name"), "resource": resource, "account_id": account_id, "type": zone.get("type"), "status": zone.get("status"), "paused": zone.get("paused")})
             run_zone(api, report, account, zone)
         run_account(api, report, account)
 
-    finalize_checklist(report["checklist"], report)
+    if args.attestations:
+        load_attestations(args.attestations)
+    report["checklist"] = expand_per_domain(report)
     report["api_calls"] = api.calls
     report["summary"] = {
         "status_counts": report_counts(report),

@@ -1,27 +1,56 @@
 # CDN and Cache Security Checklist
 
-Review cache behavior for correctness and data isolation, not only cache-hit performance. Cache Rules require proxied DNS records. Available cache-key options depend on plan.
+Scope: each domain (zone) separately. Cache Rules require proxied DNS records.
+
+Each control is a question. Answer it using the Testing criteria, then record the result as PASS, FAIL, REVIEW REQUIRED, NOT VERIFIED, or NOT APPLICABLE as defined in README.md.
+
+Automated checks read Cache Rule settings and expressions only. Controls that need origin headers or live responses return REVIEW REQUIRED until that evidence is recorded.
 
 ## Checklist
 
-- [ ] Inventory Cache Rules, their order, match expressions, eligibility/bypass actions, Edge TTL, Browser TTL, and status-code TTL overrides.
-- [ ] Check rules that make HTML, JSON, authenticated routes, or other normally dynamic content cache-eligible. Confirm personalized responses cannot be served to another user or tenant from a shared cache.
-- [ ] Verify sensitive responses use appropriate origin directives such as `Cache-Control: private` or `no-store`, and that Cache Rules do not override these controls unintentionally.
-- [ ] Review caching behavior for responses containing `Set-Cookie`, `Authorization`, or user/session-specific data. Test representative authenticated and unauthenticated requests using response headers and cache status.
-- [ ] Review Edge TTL overrides: they can ignore origin `Cache-Control` directives. Check that overrides and status-code TTLs do not cache error or private content beyond the intended policy.
-- [ ] Inspect custom cache keys for ignored query parameters, omitted tenant/user variation, and header/cookie dimensions. Confirm requests that must remain isolated do not collapse into the same cache key.
-- [ ] If URL normalization or custom cache keys are used, verify normalization to the origin is configured consistently so the cache key and origin request refer to the same resource.
-- [ ] Review origin `Vary` behavior. If using the Cache Rules Vary setting, ensure expected headers are explicitly handled and unexpected or high-cardinality per-user headers do not create unsafe shared variants.
-- [ ] Consider Cache Deception Armor where applicable, and investigate paths/extensions that could cause dynamic content to be treated as a cacheable static resource.
-- [ ] Verify cache bypass rules cover sensitive paths and methods where appropriate. Cloudflare's default cache behavior does not cache methods other than `GET`, but custom rules and Workers can change behavior.
-- [ ] Confirm operators know how to purge entries created with custom keys. Single-file purge can be affected by cache-key headers/cookies and rule expressions; verify the selected purge method covers all variants.
-- [ ] Use the Rules Simulator and representative requests to verify which rules and cache-key settings apply; do not infer behavior from rule names alone.
-- [ ] If Cache Reserve is enabled, confirm it does not store personalized, authenticated, or tenant-specific responses.
-- [ ] Confirm cache purge (including purge-by-tag and purge-everything) is limited to authorized roles, and that purge-capable API tokens are scoped and rotated.
+- [ ] Do Cache Rules avoid making sensitive paths cacheable?
+  - Severity: High
+  - Testing criteria: PASS: no enabled Cache Rule marks login, account, admin, checkout, authenticated, personalized, or /api/ paths as cache-eligible. FAIL: any enabled rule does.
+
+- [ ] Is sensitive content kept out of the cache?
+  - Severity: Critical
+  - Testing criteria: PASS: HTML and API responses for sensitive paths are not cached by default, origin sends Cache-Control private or no-store, no Cache Rule overrides it, logged-in requests return DYNAMIC or BYPASS, and responses that set cookies or require authorization are not served from cache to another user. FAIL: a sensitive path or response is served from cache, or a Cache Rule makes one cacheable.
+
+- [ ] Are Edge TTL overrides safe for private and error responses?
+  - Severity: High
+  - Testing criteria: PASS: no override_origin Edge TTL applies to private or error responses, and status-code TTLs do not cache 4xx or 5xx responses. FAIL: an override or status-code TTL caches private or error content.
+
+- [ ] Do cache keys isolate users and is Vary header use safe?
+  - Severity: High
+  - Testing criteria: PASS: cache keys include user or tenant variation where responses differ, no ignored query parameter merges distinct resources, keys match origin requests after normalization, and Vary is explicit and low-cardinality with no Cookie or Authorization. FAIL: distinct responses share a key, normalization differs from the origin request, or a per-user header is in Vary or the key.
+
+- [ ] Is Cache Deception Armor enabled where dynamic content sits under static-looking paths?
+  - Severity: High
+  - Testing criteria: PASS: Cache Deception Armor is enabled on domains with dynamic content under static-looking paths, or those paths are excluded from cache. FAIL: dynamic paths with static extensions are cacheable and Deception Armor is off.
+
+- [ ] Is there a documented purge method that covers all custom cache-key variants?
+  - Severity: Medium
+  - Testing criteria: PASS: a documented purge method covers all cache-key variants. FAIL: no documented method exists.
+
+- [ ] Are Rules Simulator results recorded for authenticated and anonymous requests?
+  - Severity: Medium
+  - Testing criteria: PASS: simulator output for representative authenticated and unauthenticated requests matches intended behavior and is on file. FAIL: a simulator result shows unintended caching.
+
+- [ ] Is HTTP/2 enabled?
+  - Severity: Low
+  - Testing criteria: PASS: HTTP/2 is on for the domain. FAIL: HTTP/2 is off.
+
+- [ ] Is HTTP/3 (with QUIC) enabled?
+  - Severity: Low
+  - Testing criteria: PASS: HTTP/3 is on for the domain. FAIL: HTTP/3 is off.
+
+- [ ] Is 0-RTT Connection Resumption enabled?
+  - Severity: Low
+  - Testing criteria: PASS: 0-RTT is on for the domain. FAIL: 0-RTT is off.
 
 ## Evidence to collect
 
-Cache Rules and order, origin response headers, cache keys, relevant request/response samples, authentication/session behavior, cache status, purge procedure, and Rules Simulator output.
+Cache Rules with their order and match expressions, origin response headers, cache keys, cache status samples for logged-in and anonymous requests (cookie values excluded), purge runbook, Rules Simulator output, and the protocol settings for the domain.
 
 ## Sources
 

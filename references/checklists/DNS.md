@@ -1,25 +1,50 @@
 # DNS Security Checklist
 
-Use for zones whose web or API origins are intended to be protected by Cloudflare. DNS-only records may be appropriate for services that cannot be proxied; assess their exposure in context rather than treating DNS-only as automatically insecure.
+Scope: zones whose web or API origins are meant to be protected by Cloudflare. Each control is judged from the zone's DNS records and settings.
+
+Each control is a question. Answer it using the Testing criteria, then record the result as PASS, FAIL, REVIEW REQUIRED, NOT VERIFIED, or NOT APPLICABLE as defined in README.md.
 
 ## Checklist
 
-- [ ] Inventory A, AAAA, CNAME, MX, TXT, and other records that can reveal origin infrastructure. Record whether each web/API record is proxied or DNS-only.
-- [ ] Confirm A, AAAA, and CNAME records serving HTTP traffic are proxied where Cloudflare protection is intended. Confirm DNS-only records are intentional (for example, mail, verification, or non-HTTP services), not assumed to be a problem solely because they are DNS-only.
-- [ ] Review DNS-only records, including TXT/SPF and mail-related records, for origin IP addresses or other unintended origin disclosures.
-- [ ] Check whether mail is hosted on the same origin as the protected web application; assess whether mail behavior could reveal the origin address.
-- [ ] After onboarding or discovery of origin exposure, verify that origin IPs were rotated where appropriate and that old addresses are no longer reachable directly.
-- [ ] Confirm the origin firewall permits intended Cloudflare traffic and does not leave an unrestricted direct-to-origin path that bypasses edge protections.
-- [ ] Review whether DNSSEC is enabled for established zones. If enabled, verify the registrar's DS record matches Cloudflare's current DNSSEC values and the zone validates successfully.
-- [ ] For an onboarding or registrar migration, verify DNSSEC and DS changes follow the documented migration sequence. A stale DS record can cause validating resolvers to return `SERVFAIL`; do not treat a temporary migration state as a permanent misconfiguration without checking the change window.
-- [ ] Review unexpected, stale, shadowed, or duplicate records and confirm record ownership and purpose with the service owner before classifying them as findings.
-- [ ] Review CAA records for protected hostnames and confirm they permit only the intended certificate authorities.
-- [ ] Review wildcard records (*) and confirm each is intentional, since they can route unintended hostnames to the origin.
-- [ ] Check for dangling CNAME or A records that point to decommissioned services, and remove or reclaim them to prevent subdomain takeover.
+- [ ] Are all web records (A, AAAA, CNAME) that serve HTTP or HTTPS proxied?
+  - Severity: High
+  - Testing criteria: PASS: every A, AAAA, and CNAME record serving HTTP or HTTPS is proxied. FAIL: a DNS-only record exposes an origin IP. REVIEW REQUIRED: a DNS-only record might be a non-HTTP service.
+
+- [ ] Do DNS-only records avoid exposing origin or private addresses?
+  - Severity: High
+  - Testing criteria: PASS: no DNS-only record (A, AAAA, CNAME, TXT, SPF, MX) contains a proxied origin IP or a private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16). FAIL: any DNS-only record does.
+
+- [ ] Is mail kept off the protected web origin IP?
+  - Severity: Medium
+  - Testing criteria: PASS: mail servers do not resolve to the web origin IP. FAIL: an MX or mail host resolves to the origin IP.
+
+- [ ] Have previously exposed origin IPs been rotated?
+  - Severity: High
+  - Testing criteria: PASS: no origin IP is exposed in public DNS, or any previously exposed IP was replaced and no longer answers. FAIL: an exposed IP is still in use.
+
+- [ ] Is DNSSEC active?
+  - Severity: Medium
+  - Testing criteria: PASS: DNSSEC status is active. FAIL: status is disabled or pending.
+
+- [ ] Does the registrar DS record match Cloudflare's current values?
+  - Severity: Medium
+  - Testing criteria: PASS: registrar DS matches Cloudflare's current values and the zone validates. FAIL: DS is missing, mismatched, or validation fails.
+
+- [ ] Are there no shadowed, dead-glue, stale, or duplicate records?
+  - Severity: Low
+  - Testing criteria: PASS: no shadowed, dead-glue, stale, or duplicate records exist. FAIL: any shadowed or dead-glue record exists.
+
+- [ ] Is the zone on full setup rather than partial?
+  - Severity: Medium
+  - Testing criteria: PASS: zone type is full. FAIL: zone type is partial (CNAME setup), so each host must opt in to proxying separately.
+
+- [ ] Does a CAA record restrict certificate issuance to the CAs in use?
+  - Severity: Low
+  - Testing criteria: PASS: at least one CAA record limits issuance to the CAs in use. FAIL: no CAA record exists.
 
 ## Evidence to collect
 
-Zone and record exports, proxy status, origin firewall rules, current origin addresses, and any documented non-proxied service exceptions. Do not expose sensitive records or IP details in reports unnecessarily.
+Zone and record exports (values redacted in reports), proxy status, zone type, DNSSEC status and DS values, origin firewall test results, CAA records, and record owners.
 
 ## Sources
 

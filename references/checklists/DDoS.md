@@ -1,24 +1,50 @@
 # DDoS Protection Checklist
 
-Map controls to the protected asset and attack layer. Cloudflare's architecture describes L3/L4/L7 protections; using one product does not establish coverage for every protocol or resource.
+Scope: L3, L4, and L7 DDoS protection for public applications, APIs, and services. Baseline L3, L4, and L7 DDoS protection is always on, so a missing toggle is not a finding. Coverage is judged by the traffic path.
+
+Each control is a question. Answer it using the Testing criteria, then record the result as PASS, FAIL, REVIEW REQUIRED, NOT VERIFIED, or NOT APPLICABLE as defined in README.md.
 
 ## Checklist
 
-- [ ] Inventory public applications, APIs, IP ranges, and TCP/UDP services, including their expected protocols and exposed origins.
-- [ ] Confirm in-scope HTTP traffic actually traverses Cloudflare (for example, through intended proxied records) and review L7 mitigation events and origin traffic. Cloudflare documents baseline L3/L4 and L7 DDoS protection as always on; do not report a missing enable toggle as a finding.
-- [ ] For non-HTTP TCP/UDP applications, assess whether Spectrum or another suitable L4 control is in place.
-- [ ] For routed IP networks requiring L3 protection, assess Magic Transit or the appropriate network security service and confirm routing/tunnel coverage.
-- [ ] Confirm protected web/API origins cannot be reached through an unprotected direct path that bypasses Cloudflare.
-- [ ] Assess rate limiting for sensitive or resource-intensive paths, including login and API endpoints; verify limits and actions against expected legitimate traffic.
-- [ ] Assess bot protections and challenge actions for automated abuse, credential stuffing, scraping, or inventory abuse where relevant and entitled.
-- [ ] Confirm Security Analytics/Security Events are reviewed and that relevant DDoS/network alerts and escalation paths are configured.
-- [ ] Check origin health monitoring and failover arrangements against availability requirements; confirm failover behavior is understood and tested safely.
-- [ ] Maintain a documented DDoS response runbook covering enabling Under Attack Mode or custom challenge rules, escalation contacts, and rollback steps. Test it at least annually.
-- [ ] Confirm uncached and origin-facing endpoints have rate limits or origin capacity limits, so cache bypass cannot exhaust origin resources.
+- [ ] Is every public application, API, and IP range inventoried?
+  - Severity: High
+  - Testing criteria: PASS: every public application, API, and IP range is listed with its protocol and proxy status. FAIL: a public hostname or range is not listed.
+
+- [ ] Is every in-scope HTTP hostname proxied?
+  - Severity: High
+  - Testing criteria: PASS: every in-scope HTTP hostname is proxied. FAIL: an in-scope HTTP hostname is DNS-only.
+
+- [ ] Are non-HTTP TCP and UDP services behind Spectrum or Magic Transit?
+  - Severity: High
+  - Testing criteria: PASS: each TCP or UDP service is behind Spectrum or Magic Transit. FAIL: a TCP or UDP service is exposed directly. NOT APPLICABLE for HTTP-only controls on Spectrum apps.
+
+- [ ] Are in-scope routed networks protected by Magic Transit?
+  - Severity: High
+  - Testing criteria: PASS: each in-scope routed network uses Magic Transit. FAIL: an in-scope routed network is unprotected. NOT APPLICABLE: no routed networks are in scope.
+
+- [ ] Does the origin refuse direct connections that bypass Cloudflare?
+  - Severity: Critical
+  - Testing criteria: PASS: the origin refuses direct connections (see ORG-02). FAIL: a direct path is reachable.
+
+- [ ] Do enabled rate limit rules cover resource-heavy paths?
+  - Severity: High
+  - Testing criteria: PASS: enabled rate limit rules cover login, API, and resource-heavy paths (see WAF-10). FAIL: no enabled rate limit rule exists.
+
+- [ ] Does bot protection challenge automated abuse on login, checkout, and inventory paths?
+  - Severity: High
+  - Testing criteria: PASS: bot protection challenges automated traffic on login, checkout, and inventory paths. FAIL: it is off on a zone entitled to it.
+
+- [ ] Do DDoS and network alerts reach a named owner?
+  - Severity: Medium
+  - Testing criteria: PASS: DDoS and network alerts are enabled with a named recipient. FAIL: no alert is configured.
+
+- [ ] Does each critical origin have a health check with none unhealthy?
+  - Severity: Medium
+  - Testing criteria: PASS: each critical origin has a health check and none is unhealthy. FAIL: a critical origin has no health check, or a check is unhealthy.
 
 ## Evidence to collect
 
-Protected asset inventory, DNS/proxy and routing configuration, product/plan entitlements, managed ruleset state, rate limits, security events, network alerts, and origin health/failover configuration.
+Protected asset inventory, DNS proxy status, routing and tunnel configuration, rate limit rules, bot settings, alert policies, and health check configuration.
 
 ## Sources
 
