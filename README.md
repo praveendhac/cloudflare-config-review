@@ -6,7 +6,6 @@ A VS Code Copilot skill for authorized, read-only reviews of Cloudflare security
 
 - VS Code Copilot with the `cloudflare-config-review` skill available.
 - Python 3.10 or newer for the bundled verifier.
-- test
 - A Cloudflare API token configured locally with the minimum read permissions needed for the products in scope. Missing permissions are reported as coverage gaps, not passes.
 
 ## Configure a Token
@@ -25,9 +24,22 @@ The recommended credential file is outside the repository:
 
 4. Save the file and restrict its permissions to the owner. On macOS, run `chmod 600 ~/.config/cloudflare-config-review/.env` in a terminal.
 
+Or else use this command below
+
+export CLOUDFLARE_API_TOKEN=<your-token>
+
 The skill also supports an explicitly selected credential file and a `CLOUDFLARE_API_TOKEN` process environment variable. The local file is usually more reliable because environment variables in a separate terminal may not be visible to VS Code. A workspace `.env` is a fallback; it is ignored by this repository, but an external credential file is preferable. Never commit credentials.
 
-## Use the Skills
+## Execute a Script for a  Single domain
+Execute it for a single domain
+python3 scripts/cloudflare_review.py --account-id 11f1b6974ca758a21c92d178d88d5f6f --zone "YOUR COMPANY_NAME_HERE" --probe-origin --format html --format csv --format json --output-dir reports_1/account-11f1b697
+
+## Execute a Script for a All domain
+python3 scripts/cloudflare_review.py --account-id 11f1b6974ca758a21c92d178d88d5f6f --probe-origin --format html --format csv --format json --output-dir reports_1/account-11f1b697
+
+
+
+## Use the Skill
 
 In Copilot Chat, invoke the skill and specify the exact account scope and report format. Examples:
 
@@ -69,7 +81,7 @@ The skill verifies authentication and account access before reviewing configurat
 - [`references/checklists/Data-Protection.md`](references/checklists/Data-Protection.md): data protection controls.
 - [`references/checklists/Observability.md`](references/checklists/Observability.md): logging, alerts, and monitoring controls.
 
-## Offline Verifier Checks
+## Offline Verifier Check
 
 To run the verifier's offline sanity checks without credentials or network access:
 

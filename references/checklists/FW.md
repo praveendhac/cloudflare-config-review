@@ -1,24 +1,50 @@
-# Firewall Checklist
+# Network Firewall Checklist
 
-Distinguish Cloudflare's HTTP application firewall (WAF) from Cloudflare Network Firewall. Network Firewall filters network packets for eligible Magic Transit or Cloudflare WAN deployments; it is an Enterprise service. Use [WAF.md](WAF.md) for HTTP request rules.
+Scope: Cloudflare Network Firewall for eligible Magic Transit or Cloudflare WAN deployments (Enterprise). If the account does not use Magic Transit or WAN, every control is NOT APPLICABLE. The HTTP WAF is covered in WAF.md.
+
+Each control is a question. Answer it using the Testing criteria, then record the result as PASS, FAIL, REVIEW REQUIRED, NOT VERIFIED, or NOT APPLICABLE as defined in README.md.
 
 ## Checklist
 
-- [ ] Confirm Network Firewall is in scope and entitled through Magic Transit or Cloudflare WAN. Do not flag its absence for zones that do not use those network services.
-- [ ] Inventory protected networks, ingress/egress paths, protocols, ports, IP ranges, and IPv4/IPv6 requirements. Cloudflare's documented custom policies apply to IPv4; explicitly assess IPv6 coverage through the appropriate service/configuration.
-- [ ] Review each custom policy's enabled state, match expression, action, traffic direction, and intended scope. Treat disabled policies as inactive, not as effective protections.
-- [ ] Check rule ordering and exceptions. Verify a Skip/allow exception is narrowly scoped and placed so it does not unintentionally bypass subsequent block rules; review broad catch-all rules carefully.
-- [ ] Validate IP/CIDR expressions against Cloudflare's Rules language syntax. Network Firewall CIDR comparisons must be expressed inside sets (for example, `ip.src in { ... }`), not as a direct equality comparison.
-- [ ] Review use of account IP lists for large or reused address sets; confirm list ownership and updates are governed so stale entries do not weaken policy.
-- [ ] If Network Firewall Managed Rulesets are available, verify the intended ruleset is deployed and the required rules/categories are enabled. Managed rules may be disabled by default; review Cloudflare's recommended Log evaluation before applying enforcement actions.
-- [ ] If Intrusion Detection System (IDS) is enabled, verify the account is entitled, know which documented traffic flows are analyzed, and configure Logpush for detections. Do not interpret IDS coverage as inspection of all traffic paths.
-- [ ] Review network analytics and IDS logs for policy outcomes, detected risks, and telemetry gaps.
-- [ ] Confirm changes to firewall rules, rulesets, and IP lists are logged and approved through a documented change process.
-- [ ] Confirm denied network traffic logs are retained and exported to the SIEM where Network Firewall is in scope.
+- [ ] Is Network Firewall enabled wherever Magic Transit or WAN is used?
+  - Severity: High
+  - Testing criteria: PASS: Network Firewall is enabled wherever Magic Transit or WAN is used. FAIL: the service is entitled but disabled. NOT APPLICABLE: Magic Transit and WAN are not used.
+
+- [ ] Do protected networks cover IPv4 and IPv6 with documented controls?
+  - Severity: High
+  - Testing criteria: PASS: every protected network is listed, and IPv4 and IPv6 each have a documented control. FAIL: IPv6 traffic has no control.
+
+- [ ] Are custom policies intended to block enabled and set to block?
+  - Severity: High
+  - Testing criteria: PASS: every custom policy intended to block is enabled and set to block. FAIL: a block-intended policy is disabled or set to log.
+
+- [ ] Are allow and skip exceptions narrow and ordered safely?
+  - Severity: High
+  - Testing criteria: PASS: allow or skip exceptions match a specific source and destination, and no broad allow sits above block rules. FAIL: a broad allow is placed above block rules.
+
+- [ ] Do IP and CIDR expressions use set syntax?
+  - Severity: Low
+  - Testing criteria: PASS: every IP or CIDR comparison uses ip.src in { ... }. FAIL: any direct equality comparison is used.
+
+- [ ] Are account IP lists governed with an owner and review date?
+  - Severity: Medium
+  - Testing criteria: PASS: every list has an owner and a review date, and no entry is past its review date. FAIL: a list has no owner or stale entries.
+
+- [ ] Are the required managed rulesets deployed with their required categories enabled?
+  - Severity: High
+  - Testing criteria: PASS: the intended managed ruleset is deployed and its required categories are enabled. FAIL: a required ruleset is missing or a required category is disabled.
+
+- [ ] If IDS is enabled, are detections exported via Logpush?
+  - Severity: Medium
+  - Testing criteria: PASS: if IDS is enabled, Logpush for detections is configured and entitlement is confirmed. FAIL: IDS is enabled without Logpush. NOT APPLICABLE: IDS is not enabled.
+
+- [ ] Were network analytics and IDS logs reviewed in the last 30 days?
+  - Severity: Medium
+  - Testing criteria: PASS: reviewed in the last 30 days, and telemetry gaps are documented. FAIL: no review is on record, or gaps are undocumented.
 
 ## Evidence to collect
 
-Entitlement, Magic Transit/WAN routes, custom and managed policies, rule order and expressions, address lists, IPv6 coverage design, IDS status, Logpush destinations, and network analytics.
+Entitlement, Magic Transit or WAN routes, custom and managed policies, rule order and expressions, IP lists, IPv6 design, IDS status, Logpush destinations, and network analytics samples.
 
 ## Sources
 
