@@ -32,12 +32,12 @@ The skill also supports an explicitly selected credential file and a `CLOUDFLARE
 
 ## Execute a Script for a  Single domain
 Execute it for a single domain
-python3 scripts/cloudflare_review.py --account-id 11f1b6974ca758a21c92d178d88d5f6f --zone "YOUR COMPANY_NAME_HERE" --probe-origin --format html --format csv --format json --output-dir reports_1/account-11f1b697
+python3 scripts/cloudflare_review.py --account-id 22e2b6974ca758a21c92d178d88d5d8d --zone "YOUR_COMPANY_ZONE_HERE" --probe-origin --format html --format csv --format json --output-dir reports_1/account-11f1b697
 
-Replace `YOUR COMPANY_NAME_HERE` with the domain to review.
+Replace `YOUR_COMPANY_ZONE_HERE` with your Cloudflare domain/zone to review.
 
 ## Execute a Script for a All domain
-python3 scripts/cloudflare_review.py --account-id 11f1b6974ca758a21c92d178d88d5f6f --probe-origin --format html --format csv --format json --output-dir reports_1/account-11f1b697
+python3 scripts/cloudflare_review.py --account-id 22e2b6974ca758a21c92d178d88d5d8d --probe-origin --format html --format csv --format json --output-dir reports_1/account-22e2b697
 
 
 
